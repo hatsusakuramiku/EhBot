@@ -62,6 +62,8 @@ Sonarr/Radarr/Prowlarr/Kapowarr 一致采用的信息架构，是解决「任务
 
 ## 3. EhBot 现状诊断（重构靶点）
 
+> **历史快照（2026-08-25）**：本节记录重构前诊断，多项已在后续阶段解决（例如 JSON/WS 实时协议、封面卡片、导航收敛、归档路径模板与全域共享 API）。这里的“未实现/缺失”不代表当前缺口；当前状态见 `PHASES.md` 与 `task_plan.md`。
+
 基于对 `app/web/templates/`（13 个模板）、`app/web/static/app.css`（21KB、189 个类）、`app/main.py`（88KB、59 个路由）的审视：
 
 ### 3.1 UI 设计问题
@@ -86,7 +88,7 @@ Sonarr/Radarr/Prowlarr/Kapowarr 一致采用的信息架构，是解决「任务
 | F4 | **设置散落 4 个顶级页** | `/sources`、`/auto-approval-rules`、`/archive-settings`、`/connections` |
 | F5 | **打包状态混在下载页**，provider 复用 `CONVERSION` 塞进 `download_jobs` | `downloads.html` `pack_jobs` 区块 |
 | F6 | **前端零状态管理**，唯一 JS 是 16 行 DSL 预览 | `app/web/static/auto_approval.js` |
-| F7 | **无书库页面**，CBZ 落盘即脱管，`{category}/{artist}/{title}` 布局未实现 | 无对应路由；`task_plan.md` 遗留项 |
+| F7 | **无书库页面**，CBZ 落盘即脱管（历史诊断；归档路径模板已在 R8/R11/R25 实现，默认 `{title}`，可配置为 `{category}/{artist}/{title}`） | 无对应路由；后续按范围收窄，详细书库交给下游工具 |
 | F8 | **`main.py` 88KB 单文件承载 59 路由**，UI 与业务逻辑耦合，难以重构 | `app/main.py` |
 
 ### 3.3 后端资产（重构中必须保留）

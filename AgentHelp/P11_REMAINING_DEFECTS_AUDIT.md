@@ -9,4 +9,4 @@
 3. ComicInfo拆锁外准备与短提交，复用文件发布恢复 → 大CBZ重写时其他SQLite写可提交；同作品编辑/打包/移除/改名、取消和进程退出不得发布迟到内容或失去原文件。
 4. 元数据待同步批次轮转并隔离失败 → 超过100条失败/未完成前缀不阻塞后项，重启/重复扫描仍可完成。
 
-**Completion.** The four defects are implemented and verified. Version `0.3.0rc14`; the focused baseline is 131 passed, 0 failure, 0 error, 0 skipped. The phase was staged, reviewed, and committed locally as the final P11 local commit SHA verified in Git history before P12. Linux guardian execution remains a P12 check.
+**Completion.** The four defects are implemented and verified. Version `0.3.0rc14`; the focused baseline is 131 passed, 0 failure, 0 error, 0 skipped. The phase was staged, reviewed, and committed locally as `22a29468397f3cdab76f643046c03035889c272f` before P12. Linux guardian execution was completed by P12/R99; it is not a current gap.

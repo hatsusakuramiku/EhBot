@@ -1,5 +1,7 @@
 # R96 / P9 完成核对（2026-10-15）
 
+> **后续状态（2026-10-17）**：P12/R99 已在真实 Linux/Docker 完成 guardian/cancellation 实跑；本文“实跑属于 P12 未完成项”是当时快照。
+
 源码 rc12 / schema 038；2710 collected only。多组定向回归按 classname/name 取最新结果，454 个不同用例通过，0 failure/error/skip；未运行整库，未访问真实供应商或升级真实数据库。
 
 | 要求 | 实现与正式合同 | 结论 |

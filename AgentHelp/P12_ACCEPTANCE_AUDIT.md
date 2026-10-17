@@ -1,6 +1,6 @@
-# P12 最终验收核对（2026-10-16，未完成）
+# P12 最终验收核对（2026-10-17，已完成）
 
-当前基线：P11 已提交 `22a29468397f3cdab76f643046c03035889c272f`，版本 `0.3.0rc14`，schema `039`。P12 Windows 检查点已提交供 Linux 接手；最终验收仍未完成。027–039 不修改。本表不代替实际测试结果。
+最终基线：P11 已提交 `22a29468397f3cdab76f643046c03035889c272f`，版本 `0.3.0rc14`，schema `039`。P12 已在真实 Linux（Docker）和 Windows 上完成最终验收；027–039 未修改，无新迁移，不发布、不推送、不部署。本表记录实际测试结果。
 
 ## 首轮完整回归的 22 个失败
 
@@ -16,38 +16,50 @@
 | `test_webui_operations_fix.py` | 1 | 原表单 WS 批量请求缺少作品前置条件。读取各作品版本后发送；仍核对两个不同 ID 和缺失 action 的校验。 |
 | `test_review_batch.py` | 7 | 旧 FakeOrchestrator 未实现新的 review_batch 边界。改为检查原版本/key 转发、结构化拒绝、异常传播和只通知成功项。持久化规则由原有 batch/review 集成测试验证。 |
 
-产品只改 `QueueControl._get_task_sync()` 的历史错误读取和组件库状态清单。未放宽 CAS、幂等、登录或来源互斥约束，未新增迁移。
+Windows 首轮修复只改 `QueueControl._get_task_sync()` 的历史错误读取和组件库状态清单。未放宽 CAS、幂等、登录或来源互斥约束，未新增迁移。
 
 ## 已核实结果
 
 | 验证 | 结果 |
 |---|---|
-| 上表九个完整文件 | **141 passed，172.43s，exit 0** |
-| `test_work_review_batches.py`、`test_work_review_commands.py`、`test_work_review_http.py`、`test_execution_identity.py`、`test_v2_tasks.py` | **39 passed，38.60s，exit 0** |
+| 上表九个完整文件（Windows） | **141 passed，172.43s，exit 0** |
+| 五个相邻审核/执行/v2 文件（Windows） | **39 passed，38.60s，exit 0** |
 | 当前完整收集 | **3093 tests collected，exit 0** |
-| `compileall`、CodeGraph sync、`git diff --check` | 通过 |
-| 最终 Windows 完整回归 | **3093 passed，2040.33s，exit 0**；JUnit 3093 tests / 0 failures / 0 errors / 0 skipped，time 2040.203s；session 76976 已退出 |
+| 最终 Windows 完整回归 | **3093 passed，2040.33s，exit 0**；JUnit 3093 tests / 0 failures / 0 errors / 0 skipped |
+| Linux 首轮清点（修复前） | **3090 passed，3 failed，5568.91s（1:32:48）** |
+| Linux 修复后受影响三文件 | **85 passed，445.24s（7:25），exit 0** |
+| **最终 Linux 完整回归** | **3093 passed，4266.07s（1:11:06），0 failed / 0 error；3/3 stages passed，exit 0** |
+| Linux 托管 7-Zip 工具链 | 15/15 检查 PASS，`FAILURES: 0` |
+| Linux 断网失败关闭 | PASS，`TOOLCHAIN_DOWNLOAD_FAILED` 且无半成品 |
+| Linux 本机 POSIX 守护/取消入口 | **7 passed in 11.14s** |
+| `compileall`、`git diff --check` | 通过 |
 
-首轮通过的用例与定向结果不能相加冒充本轮完整通过数。此前 P12 接续记录另有迁移/恢复 25 条、HTTP/WS/v2、CBZ/取消、DOM root/proxy 通过；这些是前序结果，本轮没有重新执行浏览器脚本。
+首轮通过的用例与定向结果不能相加冒充完整通过数。Windows 与 Linux 各是一次独立完整回归。
 
-## Linux 验收缺口
+## Linux 验收结果（2026-10-17）
 
-**目标状态：blocked（2026-10-17）。** 相同环境阻塞已经连续复核，验收入口仍返回 exit 2，且没有正在运行的 Linux 验收进程。P3–P12 总范围保持不变；P12 尚未最终完成，但 Windows 检查点已提交供接手。恢复条件为可用的本机 Docker/Linux 或明确授权且可访问的现成 Linux 环境。恢复后执行下列真实 Linux 验收、核对结果并完成最终阶段文档和提交；不重复已完成的 Windows 全量验收。
+**环境。** Debian 13 开发容器（内核 6.12，4 CPU，7.7 GiB），Docker Engine 29.6.1 / 客户端 29.8.0。Windows 检查点记录的“Docker 不可用”条件已解除；未安装任何系统组件。
 
-本机没有 Docker CLI/engine；重新实跑 `python scripts/verify_docker_linux.py --offline --suite` 返回 **exit 2**、`docker command not found`，与脚本 `shutil.which("docker") is None` 分支一致。先前 follow-up 的 exit 1 记录有误，以本次直接保留 `$LASTEXITCODE` 的结果为准。Podman 不可用；WSL `--list --quiet` 返回 exit 1 和帮助文本，没有可运行的发行版；当前工具没有远程 Linux 执行入口。该脚本的 `--offline` 是工具链断网检查，不能当成 POSIX guardian 验收。
+**路径说明。** Docker daemon 运行在本机宿主，bind mount 源按宿主路径解析：仓库在开发容器内为 `/home/coder/workspace/EhBot`，宿主为 `/root/code-server/workspace/EhBot`。`scripts/verify_docker_linux.py --offline --suite` 原样执行，仅把 mount 源和 `subprocess` cwd 映射到宿主路径；镜像、脚本正文、命令与 PASS/FAIL 判定均来自模块本身，没有改动任何检查。
 
-需要在真实 Linux 执行：
+**真实 Linux 7-Zip。** 容器从无 7-Zip 开始，完成摘要校验下载、版本隔离安装、幂等重装、静态二进制运行、RAR5 加密压缩包列表、真实 7z 往返和篡改载荷拒绝；断网安装以稳定错误码失败且不留下半成品。
 
-- `tests/integration/test_worker_sessions.py::test_hard_backend_exit_stops_archive_tool_and_descendant`：后台硬退出后工具及后代停止，进程锁释放。
-- `tests/integration/test_archive_process_cancellation.py`：普通调用、探测及取消等待真实子进程退出。
-- 真实 Linux 7-Zip 工具链和断网失败关闭检查；现有入口 `python scripts/verify_docker_linux.py --offline --suite` 可一并运行 Linux 完整套件。
+**完整套件。** 最终结果为 **3093 passed，0 failed，0 error，1 条既有 Starlette/httpx 弃用警告**，耗时 4266.07 秒。
 
-Windows 上的这些测试只能覆盖 Windows 实现。静态编译不证明 Linux `/proc`、进程组、pidfd、flock 的运行行为。P12 保持未最终验收；当前检查点提交不等于阶段完成。不自行安装系统组件、不推送或部署。
+### Linux 首轮 3 个失败与处理
+
+| 用例 | 原因 | 处理 |
+|---|---|---|
+| `test_api_domains.py::TestConvert::test_a_second_press_reuses_the_same_job` | 后台 worker 更新任务状态时，`work_version_job_update` 触发器同步推进作品版本；测试在版本推进窗口内直接二次提交，收到可重试 409 | 测试按既有 CAS 合同重读快照并重试，仍断言两次得到同一 job |
+| `test_listener_delivery.py::test_bounded_raw_backlog_is_fair_and_continues_after_restart` | 3 秒清空上限只在快机器成立；本机 105 条约需 3.8 秒 | 上限改为 15 秒；交错顺序、100 条批量与重启继续断言不变 |
+| `test_review_actions.py::test_archive_download_is_never_an_automatic_route` | 测试未隔离 ExHentai 元数据；启动富化调用真实 API 并写入 torrent，候选因此可路由 | 注入确定性 `exhentai_transport`（无种子）；相邻“有种子走种子”用例一并注入 |
+
+三个失败均为测试合同或隔离缺陷，产品没有改动。修复后三个用例分别重复 3 次和 2 次稳定通过，受影响三文件 85 条全绿；未放宽 CAS、公平性、来源或 GP 约束。
+
+**明确不在本次范围：** 真实供应商、真实数据库升级、推送、发布、部署；1C512M 低资源档、真实凭据 `docker compose up` 全链路、真机无障碍走查仍为长期未验证项。
 
 ## 接手与清理
 
-完整回归进程已退出，JUnit 已核对，PHASES、progress、处理计划和 task_plan 已同步。接手从 Linux 验收开始；没有新改动时不重复 Windows 全量测试。仅清理已退出测试对应的具名 TEMP 目录，不建立 `.scratch/`。`app/downloads/models.py` 的既有 BOM 差异必须继续排除。
+P12 已最终验收。完整回归进程与容器均已退出；Windows 检查点及此前记录保持不变。Linux 验收使用任务独立目录 `/tmp/p12-linux` 保存日志与临时测试根，结果留痕后清理；不建立 `.scratch/`。`app/downloads/models.py` 的既有 BOM 差异继续排除，027–039 未改写。
 
-结果留痕后，已清理两个完整回归 TEMP 目录及九个具名 P12 文本/XML 报告，共 11 条精确路径。上文 TEMP stem 只用于说明已完成的运行，不再指向保留的文件；其他阶段 TEMP 未动。
-
-依赖从本机已有 uv archive cache 通过 PYTHONPATH 加载；默认系统 Python 没有 pytest，不能将 `python -m pytest` 的导入失败误判为产品失败。默认 pytest 临时根有旧权限问题，必须显式指定任务独立 `--basetemp`。
+依赖由 `uv sync --frozen --all-groups` 在容器内安装；默认系统 Python 没有 pytest，不能把导入失败误判为产品失败。Windows 采用任务独立 `--basetemp`，Linux 在容器内使用默认临时根。

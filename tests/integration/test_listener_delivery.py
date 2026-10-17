@@ -335,7 +335,9 @@ async def test_bounded_raw_backlog_is_fair_and_continues_after_restart(registry)
                 while await db.pending_telegram_updates(limit=1):
                     await asyncio.sleep(0.01)
 
-            await asyncio.wait_for(drained(), 3)
+            # Draining is bounded by the worker's one-second pass cadence;
+            # the old three-second ceiling only held on a fast host.
+            await asyncio.wait_for(drained(), 15)
         finally:
             await service.stop()
 

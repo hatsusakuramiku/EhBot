@@ -1,5 +1,7 @@
 # Progress Log
 
+> **历史日志说明（2026-10-17）**：本文件按时间追加，保留每次验收当时的事实与当时的待办，**不是当前状态清单**。当前状态以 `PHASES.md` 顶部、`task_plan.md` 的 `Current Phase` 和本文件末尾 R99 为准。早期条目中的 “outstanding / 未验收 / 未开始” 可能已被后续 R 编号关闭；已知已关闭项包括加密 RAR fixture（R50/R51）、可编辑路径模板（R8/R11/R25）与 Docker/工具链验收（P12/R99）。仍有效的长期项见 `task_plan.md`。
+
 ## Session: 2026-08-19
 
 ### Phase 1: Requirements And Discovery
@@ -643,10 +645,10 @@
 
 ### Open Items For The Next Agent
 - Real RAR/7Z end-to-end verification requires a host with `7zz` installed; the subprocess boundary is currently proven with injected runners and recorded `-slt` output only.
-- No recorded encrypted RAR/7Z fixture exists. Encrypted handling is proven through the ZIP encryption flag and the vault attempt order.
+- No recorded encrypted RAR/7Z fixture exists. Encrypted handling is proven through the ZIP encryption flag and the vault attempt order. **（历史；R50/R51 已补齐 `tests/fixtures/rar/` 与真实 7-Zip 测试。）**
 - `BRIDGE` profiles are accepted by the schema and settings page but no bridge executable protocol is implemented yet.
-- Library layout is still `<library>/<title>.cbz`. `app/conversion/naming.py` sanitises one segment; the plan's `{category}/{artist}/{title}` template is not exposed.
-- Docker image build/acceptance and the deferred phase 6 low-resource pass are still outstanding.
+- Library layout is still `<library>/<title>.cbz`. `app/conversion/naming.py` sanitises one segment; the plan's `{category}/{artist}/{title}` template is not exposed. **（历史；路径模板已由 R8/R11/R25 实现，默认仍为 `{title}`。）**
+- Docker image build/acceptance and the deferred phase 6 low-resource pass are still outstanding. **（历史；Docker 构建/运行验收已由后续 Docker 验证与 P12/R99 完成；1C/512 MB 低配验收仍待办。）**
 
 ## Implementation Session: 7-Zip Toolchain Provisioning (2026-08-20)
 
@@ -711,10 +713,10 @@
 4. The old version directory stays on disk; delete it only after the new one is confirmed.
 
 ### Open Items For The Next Agent
-- The first-boot download inside a real Linux container is still unverified; this host has no Docker, so Docker acceptance remains outstanding.
-- No recorded encrypted RAR fixture exists. RAR handling is proven only through 7-Zip's reported format support and 7z equivalents.
+- The first-boot download inside a real Linux container is still unverified; this host has no Docker, so Docker acceptance remains outstanding. **（历史；后续 Docker 验证与 P12/R99 已完成。）**
+- No recorded encrypted RAR fixture exists. RAR handling is proven only through 7-Zip's reported format support and 7z equivalents. **（历史；R50/R51 已补齐。）**
 - `BRIDGE` profiles remain schema-only; no bridge executable protocol is implemented.
-- The library layout is still `<library>/<title>.cbz`; `app/conversion/naming.py` sanitises a single segment and no operator-editable template is exposed.
+- The library layout is still `<library>/<title>.cbz`; `app/conversion/naming.py` sanitises a single segment and no operator-editable template is exposed. **（历史；路径模板已由 R8/R11/R25 实现。）**
 - The pinned version must be refreshed manually; nothing polls upstream for new releases.
 
 ## Implementation Session: Docker Linux Verification (2026-08-20)
@@ -758,7 +760,7 @@
 - Verified: first-boot download on real Linux, the offline degraded path, image build, and in-image provisioning. This closes the phase 10/11 Docker acceptance gap.
 - Not verified: a full `docker compose up` run with real Telegram/ExHentai credentials, and the phase 6 low-resource pass.
 - The host's `daemon.json` has a typo in its first registry mirror (`doocker.1ms.run`); pulls only worked through the proxy. Not a repository issue, but it will bite the next agent on this machine.
-- No recorded encrypted RAR fixture still applies; RAR support is proven by the binary's reported format list, not by a real RAR archive.
+- No recorded encrypted RAR fixture still applies; RAR support is proven by the binary's reported format list, not by a real RAR archive. **（历史；R50/R51 已补齐真实 RAR 夹具。）**
 
 ## Implementation Session: Bootstrap Credential Visibility (2026-08-20)
 
@@ -964,7 +966,7 @@
 - Add the new provider to `SUPPORTED_PROVIDERS` and nowhere else; the claim query reads it.
 - A real-network manual pass is still owed for this branch: fetch the sampled pages and record page counts, bytes and elapsed time here, per §14 step 8.
 - The downloads dashboard still has no per-provider progress columns. They were specified for `WAITING_TORRENT`, so they belong with step 4.
-- Still outstanding from earlier phases: the full `docker compose up` acceptance run with real credentials, the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout.
+- Still outstanding from earlier phases: the full `docker compose up` acceptance run with real credentials, the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout. **（历史；RAR fixture 已由 R50/R51 补齐、路径模板已由 R8/R11/R25 实现；其余以当前 `task_plan.md` 为准。）**
 
 ## Implementation Session: Download Source Chain, Step 4 (2026-08-21)
 
@@ -1026,7 +1028,7 @@
 - **The real-network pass is the one thing this phase still owes** (§14 step 8): run gid 4108964 through a live qBittorrent end to end and gid 1655718 (`torrentcount=0`) through the preview page, and record elapsed time, bytes and seeding state here.
 - Nothing in the chain is stubbed any more, so a failure in production is a real defect rather than an unimplemented level.
 - `select_torrent` cannot rank by seeders because gdata does not publish them. If stalls turn out to be common in practice, the honest fix is to try the next-best torrent after a stall threshold, which is a product decision (currently the operator switches sources by hand).
-- Still outstanding from earlier phases: the full `docker compose up` acceptance run with real credentials, the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout.
+- Still outstanding from earlier phases: the full `docker compose up` acceptance run with real credentials, the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout. **（历史；RAR fixture 已由 R50/R51 补齐、路径模板已由 R8/R11/R25 实现；其余以当前 `task_plan.md` 为准。）**
 ## Implementation Session: Torrent Branch Live Verification (2026-08-21)
 
 ### Scope
@@ -1074,7 +1076,7 @@ Enabling it **requires** `local_save_path` (`TORRENT_LOCAL_PATH_REQUIRED`) and r
 - **`local_save_path` is still unset in the live deployment**, so delivery cannot read finished payloads: the client saves to `/download/R18lib` on another host. One live job already failed this way with `TORRENT_CONTENT_UNREACHABLE`. Mounting that directory into the container and registering the EhBot-side path is the remaining deployment step, and auto-pack cannot be enabled until it is done.
 - The two jobs left `FAILED` by the old add-body misjudgement have live torrents in the client; re-pushing is safe now that 409 is absorbed.
 - `select_torrent` still cannot rank by seeders (gdata does not publish them). Stalls remain an operator decision.
-- Still outstanding from earlier phases: the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout.
+- Still outstanding from earlier phases: the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout. **（历史；RAR fixture 已由 R50/R51 补齐、路径模板已由 R8/R11/R25 实现；其余以当前 `task_plan.md` 为准。）**
 
 ## Implementation Session: Archive Image Quality Levels (2026-08-22)
 
@@ -1112,7 +1114,7 @@ Enabling it **requires** `local_save_path` (`TORRENT_LOCAL_PATH_REQUIRED`) and r
 ### Open Items For The Next Agent
 - The Telegraph/torrent loose-image packer (`app/telegraph/packer.py`) still packs at source quality. It feeds the same processor, so those books get re-encoded at conversion time anyway; applying the level twice would compound the loss and was deliberately not done.
 - Still open from the previous session: **`local_save_path` is unset in the live deployment** (client saves to `/download/R18lib` on another host), so `torrent_auto_pack` cannot be enabled until that directory is mounted and registered.
-- Still outstanding from earlier phases: the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout.
+- Still outstanding from earlier phases: the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout. **（历史；RAR fixture 已由 R50/R51 补齐、路径模板已由 R8/R11/R25 实现；其余以当前 `task_plan.md` 为准。）**
 
 ## Implementation Session: Remove The Manual Secret Step (2026-08-22)
 
@@ -1153,7 +1155,7 @@ Persisting the key on first start hung the process at **100% CPU, forever**. `wr
 
 ### Open Items For The Next Agent
 - Still open: **`local_save_path` is unset in the live deployment** (the client saves to `/download/R18lib` on another host). `compose.deploy.yaml` mounts the intended directory at `/work`, but qBittorrent must actually write there before `torrent_auto_pack` can be enabled.
-- Still outstanding from earlier phases: the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout.
+- Still outstanding from earlier phases: the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout. **（历史；RAR fixture 已由 R50/R51 补齐、路径模板已由 R8/R11/R25 实现；其余以当前 `task_plan.md` 为准。）**
 
 
 ## Implementation Session: Operator-Facing Bugfix And Workflow Completion (2026-08-22)
@@ -1213,7 +1215,7 @@ Persisting the key on first start hung the process at **100% CPU, forever**. `wr
 
 ### Open Items For The Next Agent
 - Still open from earlier phases: **`local_save_path` is unset in the live deployment**, so `torrent_auto_pack` cannot be enabled until the qBittorrent save directory is mounted and registered. The manual magnet path needs the same running client.
-- Still outstanding from earlier phases: the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout.
+- Still outstanding from earlier phases: the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout. **（历史；RAR fixture 已由 R50/R51 补齐、路径模板已由 R8/R11/R25 实现；其余以当前 `task_plan.md` 为准。）**
 
 ## Release: 2026-08-22 (operator request: rebuild from latest files and publish)
 
@@ -1893,7 +1895,7 @@ Everything else on the `EHBot.md` §8 list is satisfied and has a test naming it
 - **Theme and density are not stored server-side.** They describe one screen, not the deployment.
 - Thumbnail eviction, background warming and failed-row retry do not exist; see "Deferred From R2".
 - Connection transitions publish no SSE events. Candidate, download and conversion all do.
-- A recorded encrypted-RAR fixture and the `BRIDGE` profile protocol remain outstanding from the original project phases.
+- A recorded encrypted-RAR fixture and the `BRIDGE` profile protocol remain outstanding from the original project phases. **（历史；加密 RAR fixture 已由 R50/R51 补齐；`BRIDGE` 协议仍待办。）**
 
 ### Invariants No Change May Break
 These are business rules, not preferences. Several have tests locking them:
@@ -7916,4 +7918,16 @@ Environment correction: the current `python scripts/verify_docker_linux.py --off
 
 **Linux environment recheck (2026-10-16).** Directly ran `python scripts/verify_docker_linux.py --offline --suite` and returned its `$LASTEXITCODE`: **exit 2**, `docker command not found`, matching the script's missing-Docker branch. The follow-up's exit 1 was a reporting error; the original checkpoint's exit 2 was correct. Docker/Podman commands and their usual installation directories are absent; WSL `--list --quiet` exits 1 with help text and supplies no usable distro. Available tools expose no remote Linux execution facility. P3–P11 phase commits are present in current Git history (5be84e1 through 22a2946); no code change or duplicate Windows full run is warranted by this environment blocker. P12 remains not finally accepted; its Windows checkpoint is being committed for Linux handoff. No final P12 acceptance claim is made.
 
-**Blocked audit (2026-10-16, current status).** The same missing-Linux condition has persisted over three consecutive goal turns. Revalidation still returns exit 2 / docker command not found; there is no live acceptance process to wait for. Goal status is now **blocked**, not complete; objective P3–P12 is unchanged. Resume when a usable Linux/Docker execution environment is available. Run the guardian/cancellation/toolchain/offline acceptance, verify actual results, finish P12 documentation, then stage/review/local commit and record SHA. Windows 3093/0 remains verified; no duplicate Windows run or partial phase commit is warranted. Worktree and the unrelated models.py BOM are retained.
+**Blocked audit (2026-10-16; superseded by R99).** The same missing-Linux condition has persisted over three consecutive goal turns. Revalidation still returns exit 2 / docker command not found; there is no live acceptance process to wait for. Goal status is now **blocked**, not complete; objective P3–P12 is unchanged. Resume when a usable Linux/Docker execution environment is available. Run the guardian/cancellation/toolchain/offline acceptance, verify actual results, finish P12 documentation, then stage/review/local commit and record SHA. Windows 3093/0 remains verified; no duplicate Windows run or partial phase commit is warranted. Worktree and the unrelated models.py BOM are retained.
+
+## R99 — P12 最终验收（0.3.0rc14 / schema039，2026-10-17）
+
+**Scope.** Finished the only remaining acceptance item: real Linux/Docker execution. No product code, migration or version changed; 027–039 stay frozen.
+
+**Linux environment.** A Debian 13 host with Docker Engine 29.6.1 became available, so the Windows checkpoint's blocker is gone. `scripts/verify_docker_linux.py --offline --suite` ran unchanged except for mapping the bind-mount source and `subprocess` cwd to the daemon-visible host path (`/root/code-server/workspace/EhBot`; the checkout is `/home/coder/workspace/EhBot` inside the dev container). No system component was installed.
+
+**Results.** **3/3 stages PASS, exit 0.** Managed 7-Zip passed 15/15 checks (no pre-installed binary, digest-verified install, idempotence, static binary, RAR5 encrypted listing, real 7z round trip, tampered payload rejected); the offline install failed closed with `TOOLCHAIN_DOWNLOAD_FAILED` and left no partial install; the full suite reported **3093 passed in 4266.07s (1:11:06), 0 failed, 0 error**, plus one pre-existing Starlette/httpx deprecation warning. The POSIX guardian/cancellation entry points also passed directly on Linux (7 passed in 11.14s). The pre-fix Linux census was 3090 passed / 3 failed in 5568.91s.
+
+**Three Linux failures repaired without product changes.** (1) The convert test raced the SQLite `work_version_job_update` trigger; it now re-reads the snapshot and retries the documented retryable 409 while still asserting one reused job. (2) The listener backlog test used a 3 s drain ceiling that only fit a faster host; it is now 15 s with every fairness, batch and restart assertion unchanged. (3) The archive-routing test pulled real ExHentai metadata during startup enrichment; it now injects a deterministic no-torrent transport, as does the adjacent torrent-routing test. The three affected files pass **85/0**; the previously failing cases were repeated 3x and 2x with stable results.
+
+**Documentation/handoff.** README, `docs/USAGE.md`, PHASES, AGENTS, the implementation plan, task_plan and `P12_ACCEPTANCE_AUDIT.md` describe P12 as accepted. Version remains `0.3.0rc14`; schema `039`; no new migration; no release, push, deployment, real supplier or real database upgrade. Only the pre-existing `app/downloads/models.py` BOM delta stays excluded.

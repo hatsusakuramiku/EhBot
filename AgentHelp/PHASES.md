@@ -11,10 +11,10 @@
 
 - **P0–P8 / R95 已验收并本地提交 `89ef4b9`**：rc11/037；2687 collected only，590 个不同相关用例最终通过，未运行整库。37 blobs/空暂存区/027–037 已核实；[P8 核对](R95_COMPLETION_AUDIT.md)。
 - P5=`2ea49f2`，P6=`c61af7e`；[P5 核对](R92_REQUIREMENT_AUDIT.md)、[P6 核对](R93_COMPLETION_AUDIT.md)、[P7 核对](R94_COMPLETION_AUDIT.md)。阶段验收后立即暂存代码、测试及文档并本地提交，核对 SHA 再进入下一阶段。
-- **P9 / R96 已验收并本地提交 f60412b**：rc12/038，2710 collected only / 454 个不同相关用例通过；会话/心跳、周期恢复、恢复上限、独立预算与 TG 持久冷却。Linux guardian 尚未实跑，留 P12 验证；[P9 核对](R96_COMPLETION_AUDIT.md)。37 blobs/空暂存区/027–038 已核实；P10 审计中，P11–P12 待处理，总目标 active。
-- **P10 / R97 is complete and committed f03c977 (2026-10-16)**: rc13/039; shared CAS/receipts, v2/legacy mappings, native WS, conflict drafts, maintenance and manual-source convergence. **P11/R98 committed 22a2946**, rc14/039. P12 regression fixes pass 141 tests plus 39 adjacent tests; the final Windows run passed 3093 tests, and the checkpoint is committed for Linux handoff. Linux acceptance remains pending. See [P12 核对](P12_ACCEPTANCE_AUDIT.md).
+- **P9 / R96 已验收并本地提交 f60412b**：rc12/038，2710 collected only / 454 个不同相关用例通过；会话/心跳、周期恢复、恢复上限、独立预算与 TG 持久冷却。Linux guardian 已由 P12 在真实 Linux 实跑；[P9 核对](R96_COMPLETION_AUDIT.md)。37 blobs/空暂存区/027–038 已核实；P10–P12 均已完成验收，当前没有未验收阶段。
+- **P10 / R97 committed f03c977**, **P11 / R98 committed 22a2946**, **P12 / R99 accepted** (rc14/039): shared CAS/receipts, v2/legacy mappings, native WS, conflict drafts, maintenance and manual-source convergence. The Windows full suite passed 3093; the final real Linux/Docker run passed **3093 in 4266.07s, 3/3 stages, exit 0**, including the managed 7-Zip toolchain, offline fail-closed, POSIX guardian and cancellation checks. See [P12 核对](P12_ACCEPTANCE_AUDIT.md).
 
-### 验收前接续记录（历史快照，当前状态以上述 P5 提交为准）
+### 验收前接续记录（历史快照，当前状态以上方 P12 条目为准）
 
 - 2026-10-13：队列、多账号与共享 API 方案获批；[处理计划与接手入口](DOWNLOAD_QUEUE_AND_SHARED_API_IMPLEMENTATION_PLAN.md)。
 - **P1 / R88 至 P4 / R91 已验收**：账号独立配置/凭据版本、真实停止、startup/provider/shared API/Web 登录与掩码编辑接通；每类型暂启用一个。P5–P12 未交付，接续统一去重键、多 TG、EH 池、发布恢复/心跳、全域 API 与最终验收，完整目标继续 active。
@@ -156,13 +156,15 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 | R90 | v0.3.0rc6 · 2026-10-14 | P3：实际停止、切源预检、共享资源拒绝/归属检查、身份与发布屏障、持久运行移除/独立清理及恢复；029 | 净增 72，2213 collected；29 文件 625/0 + 最后三文件 51/0，628 个不同用例最终通过；未跑全量 | `progress.md` R90 条目、`R90_COMPLETION_AUDIT.md` |
 | R91 | v0.3.0rc7 · 2026-10-14 | P4：独立账号/不可变凭据版本、持久停止、实际 provider/startup、共享命令/API/WS、掩码查看编辑与独立 TG 登录；030 | 净增 67，2280 collect；16 文件 321/0 + 最后两文件 28/0，322 个不同用例最终通过；两个 DOM 脚本通过，未跑全量 | `progress.md` R91 最终验收、`R91_COMPLETION_AUDIT.md` |
 
-> 基线链（当前）：… → R61 1850 → R62/R63 1871 → （R64–R80 未跑全量）→ **R81–R84 2014（首度补跑全量，0 failed）** → R85 **2037 collected（仅收集）/ 相关 418 条最终通过** → R86 **2064 collected（仅收集）/ 相关 545 条最终通过** → R87 **2101 collected（仅收集）/ 相关 637 条最终通过**。以 `AGENTS.md` 的链为准；2014 仍是最近整库全绿数字。
+> 基线链（历史）：… → R61 1850 → R62/R63 1871 → （R64–R80 未跑全量）→ **R81–R84 2014（首度补跑全量，0 failed）** → R85 **2037 collected（仅收集）/ 相关 418 条最终通过** → R86 **2064 collected（仅收集）/ 相关 545 条最终通过** → R87 **2101 collected（仅收集）/ 相关 637 条最终通过**。当前完整套件基线以 R99 为准：Linux **3093 passed / 0 failed**，Windows **3093 passed / 0 failed**；`AGENTS.md` 顶部为最终裁决。
 
-当前基线续接 R90：**2213 collected（仅收集）/ 相关 628 个不同用例最终通过**；最近整库全绿仍为 R81–R84 的 2014。
+历史接续基线：R90 **2213 collected（仅收集）/ 相关 628 个不同用例最终通过**。这些数字只对应各自阶段；当前基线见上方 R99。
 
-## 三、当前状态
+## 三、历史状态快照（截至 R91 / P4）
 
-- 最新已验收阶段：**R91 / P4**（本地提交 `15dd3bb`；322 个不同用例最终通过、2280 collected，030、源码 rc7，无发布）。**R92 / P5 与 P6 工作区进行中**：031 已接主摄取、历史回填/唯一 gid、手动领取/移除代次，TG 已按观察/修订/账号下载；2357 collected 仅收集，最新定向结果见 progress。补 gid 升级、在途合并停止、来源管理/旧规则迁移和多监听/接替未完成，未提交/验收。P7 接 EH 池；P8/P9 接完整发布恢复、心跳与预算。
+> 以下保留 2026-10-14 及以前的阶段记录；P5–P12 后续均已完成。文中“进行中/未完成”只描述当时状态，当前以顶部 `Current phase status` 与 `task_plan.md` 的 `Current Phase` 为准。
+
+- 当时最新已验收阶段：**R91 / P4**（本地提交 `15dd3bb`；322 个不同用例最终通过、2280 collected，030、源码 rc7，无发布）。**当时 R92 / P5 与 P6 工作区进行中**：031 已接主摄取、历史回填/唯一 gid、手动领取/移除代次，TG 已按观察/修订/账号下载；2357 collected 仅收集，最新定向结果见 progress。补 gid 升级、在途合并停止、来源管理/旧规则迁移和多监听/接替当时未完成，未提交/验收。P7 接 EH 池；P8/P9 接完整发布恢复、心跳与预算。
 - 前序：**R87**（公开 URL / 请求链修复 / 顶栏连接状态 / 统一元数据编辑；相关 637 条最终通过，2101 collected 仅收集；无迁移、无发布）。设计记录 `WEBUI_OPERATIONS_METADATA_FIX_PROPOSAL.md`，协议见 `docs/REALTIME_API.md`；实际 Cloudflare/Caddy 和真实浏览器未联调。
 - 前序：**R86**（服务端实时 API / WebUI 局部更新 / Tag 过滤右键菜单；相关 545 条最终通过，2064 collected 仅收集；移动端后续接入）。设计记录 `WEBUI_PARTIAL_REFRESH_WEBSOCKET_PROPOSAL.md` 与 `TAG_FILTER_CONTEXT_MENU_PROPOSAL.md`。
 - 前序：**R85**（每页条数手填无上限 / 真实归档元数据可读写 / 自定义字段 / 就地同步；相关 418 条通过，2037 collected 仅收集）。设计记录 `PAGE_SIZE_INPUT_AND_SERIES_DETAIL_PROPOSAL.md`。
@@ -211,17 +213,21 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 - R55 是发布动作：版本提升到 `v0.3.0rc3` 并推送 `hsmk/ehbot:latest`（index digest `sha256:0216391e…`，amd64 manifest `sha256:a0631220…`）；镜像内经冒烟确认 R53/R54 的鉴权端点、`023` 迁移与单 Key 索引都已随发布就位，详见 `progress.md:5547`。
 - 已知长期未验证项：1C512M 低资源档、真凭据 `docker compose up` 全链路、真机无障碍走查。
 
+| 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
+|------|------------|--------|------|------|
+| R92 / P5 | 0.3.0rc8 / 2026-10-15 | 统一摄取键、历史回填、手动原子发布与持久审批后续，031 | 2465 collect / 447 distinct passed | `progress.md` R92；`R92_REQUIREMENT_AUDIT.md` |
 | R93 / P6 | 0.3.0rc9 / 2026-10-15 | 多 TG 独立监听/来源 CAS 与串行账号接替，032–035 | 2596 collect / 419 distinct passed | `progress.md` R93；`R93_COMPLETION_AUDIT.md` |
-
 | R94 / P7 | 0.3.0rc10 / 2026-10-15 | EH 有限池、能力退避、收费核实及认证种子，036 | 2661 collect / 363 distinct passed | `progress.md` R94；`R94_COMPLETION_AUDIT.md` |
-
 | R95 / P8 | 0.3.0rc11 / 2026-10-15 | 精确产物依赖、持久流水线、可恢复 CBZ 发布及改名/refile，037 | 2687 collect / 590 distinct passed | `progress.md` R95；`R95_COMPLETION_AUDIT.md` |
-
+| R96 / P9 | 0.3.0rc12 / 2026-10-15 | 后台会话锁、持续心跳/周期恢复、资源预算与 TG 持久冷却，038 | 2710 collect / 454 distinct passed | `progress.md` R96；`R96_COMPLETION_AUDIT.md` |
 | R97 / P10 | 0.3.0rc13 / 2026-10-16 | 全域共享命令、对象CAS与持久回执、v2/旧映射、WS草稿及来源合并目标保护，039 | 3088 collect / 1623 distinct passed | `progress.md` R97；`P10_API_CONCURRENCY_AUDIT.md` |
 
 
-## Current phase status (2026-10-16)
+## Current phase status (2026-10-17)
 
-**P11 / R98 is complete and committed locally as 22a29468397f3cdab76f643046c03035889c272f.** Version `0.3.0rc14`; the focused regression baseline is 131 passed, 0 failures, 0 errors, 0 skipped. P12 Windows checkpoint is committed for Linux handoff: the final Windows full suite passed **3093 tests in 2040.33s, exit 0, 0 failure/error/skip**; browser DOM acceptance passes. Linux guardian and real toolchain acceptance remain environment-blocked, so P12 is not finally accepted.
+**P12 / R99 is finally accepted on Windows and real Linux/Docker.** Version `0.3.0rc14`; schema `039`; 027–039 frozen. Final Linux run: **3/3 stages PASS, exit 0** — managed 7-Zip 15/15, offline fail-closed, full suite **3093 passed in 4266.07s, 0 failed / 0 error**. The pre-fix Linux census was 3090 passed / 3 failed; all three were test-contract/isolation issues and were repaired without product changes. POSIX guardian/cancellation passed directly on Linux (7 passed). No push, release, deployment or real supplier/database operation.
 
+| 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
+|------|------------|--------|------|------|
 | R98 / P11 | 0.3.0rc14 / 2026-10-16 | Bounded approval rotation, thumbnail PENDING race fix, lock-free ComicInfo preparation, fair metadata synchronization | 131 focused tests passed | `progress.md` R98, `P11_REMAINING_DEFECTS_AUDIT.md` |
+| R99 / P12 | 0.3.0rc14 / 2026-10-17 | Real Linux/Docker final acceptance: toolchain, offline fail-closed, POSIX guardian/cancellation, full suite | 3093 passed / 0 failed on Linux; 3093 / 0 on Windows | `progress.md` R99, `P12_ACCEPTANCE_AUDIT.md` |

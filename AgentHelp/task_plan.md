@@ -4,7 +4,7 @@
 Produce an implementation-ready development plan for a Docker-deployed Telegram and ExHentai comic ingestion, review, download, and CBZ conversion service.
 
 ## Current Phase
-Implementation phase 15 (operator-facing bugfix and workflow completion: history page, auto-pack, pack feedback, regex auto-approval, manual add-task, approve/gate fix, and a read-first torrent retry flow) is complete; phase 14 (download source chain) is code complete on all four levels; phase 6 (low-resource optimization and release) remains deferred; a full `docker compose up` acceptance run with real credentials and a real-network pass against a live qBittorrent are still outstanding
+The current implementation plan is the P0–P12 download-queue, multi-account and shared-API work. P12/R99 is accepted on Windows and real Linux/Docker; P0–P12 have no remaining implementation item. Legacy Phase 6 still has two open items: `my_chat_member` source discovery and the 1C/512 MB + 1 GB low-memory acceptance. A full real-credential `docker compose up` run against live Telegram/ExHentai and qBittorrent, including registering `local_save_path`, also remains outstanding. Other deferred items stay listed in their phase sections: the `BRIDGE` profile protocol, optional logging L3, real-device accessibility/mobile walkthrough, and the independent Flutter client (not part of this repository).
 
 ## Phases
 
@@ -61,8 +61,8 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - [x] Add the Web dashboard plus liveness and readiness endpoints
 - [x] Add Docker, Compose, secret-file bootstrap, and local development documentation
 - [x] Pass the complete automated test suite
-- [ ] Build and start the Docker image on a host with Docker installed
-- **Status:** code complete; runtime container acceptance pending because Docker is not installed on this machine
+- [x] Build and start the Docker image on a host with Docker installed
+- **Status:** complete; image build, in-image 7-Zip provisioning and live Compose startup were verified (`progress.md`, Docker verification and bootstrap-container sessions).
 
 ### Implementation Phase 2: Token-Only Connections And UI
 - [x] Add a private runtime secret store for Telegram and ExHentai credentials
@@ -101,7 +101,7 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - **Status:** code, automated verification, and two-axis review complete; browser visual verification blocked by local plugin initialization
 
 ## Phase 2 Interface Decisions
-- Telegram Token-only mode uses the official Bot API. Telethon/MTProto remains a later optional path because it also requires API ID and API Hash.
+- Telegram Token-only mode uses the official Bot API. Telethon/MTProto is implemented for user-account ingestion and large-file downloads; it requires API ID and API Hash. Live-account acceptance remains part of the real-credential end-to-end run.
 - Raw Telegram Token and ExHentai Cookies are stored only in private files under the data directory, never in ordinary database fields or rendered HTML.
 - Telegram updates are durably stored before later candidate parsing is introduced.
 - ExHentai connection in this phase validates authenticated site access; metadata and archive download remain later adapters.
@@ -119,11 +119,12 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - **Status:** code and automated verification complete; live operator acceptance pending
 
 ### Implementation Phase 6: Hardening And Release
-- [ ] Add archive safety checks: path traversal, zip bombs, magic-number validation, atomic `.part` publishing (plan sections 8.8, 17.2, 21.9)
-- [ ] Add tests for `app/candidates/reference.py`
+- [x] Add archive safety checks: path traversal, zip bombs, magic-number validation, atomic `.part` publishing (plan sections 8.8, 17.2, 21.9)
+- [x] Add tests for the candidates reference pipeline (the obsolete `app/candidates/reference.py` was removed in R56; current coverage is `tests/integration/test_ingest_references.py`)
 - [ ] Handle `my_chat_member` so sources appear without requiring a qualifying message first
-- [ ] Verify the low-memory profile and the Docker runtime on a host with Docker installed
-- **Status:** not started
+- [x] Verify the Docker runtime on a host with Docker installed
+- [ ] Verify the low-memory profile (1C/512 MB and 1 GB) on a constrained host
+- **Status:** partially complete; `my_chat_member` source discovery and the low-memory acceptance remain
 
 ### Implementation Phase 7: Review And Download Queue Workflow
 - [x] Make the Processing and Failed download status controls display their matching job queues
@@ -199,10 +200,9 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - The superseded `stream_zip_to_cbz` helper was removed; `app/conversion/convert.py` now only defines `ConversionError`.
 
 ### Deferred After Phase 10
-- Real RAR/7Z end-to-end verification needs a host with `7zz` installed; the subprocess boundary is currently covered by injected-runner fixtures.
-- Encrypted-archive password success is covered through the vault and the ZIP encryption flag; a recorded encrypted RAR/7Z fixture is still missing.
-- Library path templating beyond `{title}.cbz` is scaffolded in `app/conversion/naming.py` but not exposed as an operator-editable template.
-- Docker acceptance and the phase 6 low-resource pass remain untouched.
+- Real RAR/7Z end-to-end verification and recorded encrypted RAR fixtures are complete: `tests/fixtures/rar/` feeds `tests/integration/test_seven_zip_real.py`, including RAR3/RAR5, data encryption, header encryption, solid archives and volumes.
+- The library path template is operator-editable, with validation and preview in the paths settings page; Docker image/toolchain acceptance is also complete.
+- The phase 6 low-memory pass remains outstanding.
 
 ## Phase 10 Assumptions And Boundaries
 - The main process never loads arbitrary DLLs; DLL-capable tools run behind a controlled bridge subprocess registered as a `BRIDGE` profile.
@@ -242,9 +242,9 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - Tests never reach the network: `tests/conftest.py` disables auto-install and blocks the download function.
 
 ### Deferred After Phase 11
-- First-boot download inside a real Linux container, plus the wider Docker image acceptance, is still unverified because this host has no Docker.
-- No recorded encrypted RAR fixture exists; RAR support rests on 7-Zip's reported format list and 7z equivalents.
-- `BRIDGE` profiles remain schema-only, library path templating is still `{title}.cbz`, and the phase 6 low-resource pass is untouched.
+- First-boot download, application-image build and in-image provisioning now pass in real Linux/Docker (`scripts/verify_docker_linux.py --offline --suite --build`, 5/5 stages).
+- Real RAR fixtures are committed and exercised by the real 7-Zip suite; no longer deferred.
+- `BRIDGE` profiles remain schema-only. Library path templating is operator-editable. The phase 6 low-memory pass remains outstanding.
 - Refreshing the pinned 7-Zip version is a manual source change; there is no upstream release check.
 
 ### Implementation Phase 12: Docker Linux Verification
@@ -268,8 +268,9 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - Linux suite dependencies come from `uv.lock` so the check cannot silently drift from the project's declared dependencies.
 
 ### Deferred After Phase 12
-- A full `docker compose up` acceptance run with real credentials is still outstanding, as is the phase 6 low-resource pass.
-- Encrypted RAR coverage still rests on 7-Zip's reported format support rather than a recorded RAR fixture.
+- A full `docker compose up` acceptance run with real credentials and a real qBittorrent is still outstanding; register `local_save_path` there.
+- The phase 6 low-memory pass remains outstanding.
+- Encrypted RAR coverage is no longer deferred: committed fixtures and real 7-Zip tests cover it.
 
 ### Implementation Phase 13: Download Queue Controls And Configurable Paths
 - [x] Diagnose the reported download failure and stop the error path from hiding the real cause
@@ -293,9 +294,9 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - Files above 20 MB are out of reach for the Bot API regardless of retries; the ExHentai source is the documented workaround.
 
 ### Deferred After Phase 13
-- MTProto (Telethon) large-file downloads: not installed, not declared, and a product decision the operator has not made.
+- MTProto (Telethon) large-file downloads are implemented and covered by the MTProto/account suites; live-account acceptance remains part of the real-credential end-to-end run.
 - `SevenZipBackend.pack_cbz` still accepts a `str` ComicInfo payload that would raise `TypeError`; unreachable from production callers, but the boundary is loose.
-- Still outstanding from earlier phases: the full `docker compose up` acceptance run with real credentials, the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout.
+- Still outstanding from earlier phases: the full real-credential `docker compose up` run with a live qBittorrent, the phase 6 low-memory pass, the `BRIDGE` profile protocol, and `my_chat_member` source discovery.
 
 ### Implementation Phase 14: Download Source Chain
 - [x] Extract preview page URLs from `text_link` entities, persist `preview_url`, and accept preview-only messages as candidates
@@ -310,7 +311,7 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - [x] Route approvals through `TELEGRAM` → `EH_TORRENT` → `TELEGRAPH` and demote ExHentai Archive Download to a manual button
 - [x] Park a preview page-count mismatch in `NEEDS_INFO` instead of publishing a partial book
 - [x] Record source-grade provenance in `details_json` and ComicInfo `ScanInformation`
-- **Status:** code complete. The live chain is `TELEGRAM → EH_TORRENT → TELEGRAPH`, with ExHentai Archive Download as a manual button only. 392 tests pass (66 new for the torrent branch). Design in `DOWNLOAD_SOURCE_CHAIN_PROPOSAL.md`; only real-network verification against a live qBittorrent remains.
+- **Status:** code complete. The live chain is `TELEGRAM → EH_TORRENT → TELEGRAPH`, with ExHentai Archive Download as a manual button only. Live qBittorrent verification is done; `telegra.ph` and `gallerytorrents.php` remain mocked in the suite. Design in `DOWNLOAD_SOURCE_CHAIN_PROPOSAL.md`.
 
 ## Phase 14 Delivered Behavior (TELEGRAPH branch)
 - `app/telegraph/` holds `models.py`, `guard.py` (scheme, literal address, DNS-resolved address, per-hop redirect checks), `client.py` (getPage API first, HTML fallback, document-order dedupe, `/embed/` skipped, `/file/` completion), `fetcher.py` (bounded concurrency, per-image retry with a Telegraph referer, magic-number check, zero-padded names) and `packer.py` (`ZIP_STORED`, `.part`-then-rename; `pack_directory` exists for the torrent branch to reuse).
@@ -357,7 +358,7 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - A stalled torrent is not an error. It stays in `WAITING_TORRENT` with its stall time on display and waits for an operator decision rather than silently degrading to preview grade.
 - Archive Download stays manual because it costs GP; spending a limited resource is an operator decision, not a routing default.
 - Image URLs come from untrusted third-party content, so scheme, host, resolved address, redirect depth, byte caps and image magic numbers are all enforced before anything is written. Torrent contents still pass the existing archive safety gates.
-- MTProto (Telethon) remains out of scope; it is the only real route to original files above 20 MB straight from Telegram and is a separate product decision.
+- MTProto (Telethon) is no longer out of scope: P5/R92 connected user-account ingestion and large-file downloads. Live-account acceptance remains part of the real-credential end-to-end run.
 - Channels that post only an archive plus a `t.me/c/...` link gain nothing from this phase.
 
 
@@ -387,7 +388,7 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 
 ### Deferred After Phase 15
 - Still open: **`local_save_path` is unset in the live deployment**, so `torrent_auto_pack` and the autonomous automatic-pack path cannot run until the qBittorrent save directory is mounted and registered.
-- Outstanding from earlier phases: the phase 6 low-resource pass, a recorded encrypted RAR fixture, the `BRIDGE` profile protocol, and the `{category}/{artist}/{title}` library layout.
+- Outstanding from earlier phases: the phase 6 low-memory pass, the `BRIDGE` profile protocol, `my_chat_member` source discovery, and the optional logging L3 enhancements (`structlog`/`/metrics`).
 
 ### R21: Runtime Log Level And UTC Daily Files
 - [x] Persist one WebUI log level for both runtime output and the viewer default
@@ -453,11 +454,11 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - P5/P6 本轮接续：旧入口与快照恢复审计已落 R92_REQUIREMENT_AUDIT；生命周期接替、完整旧历史冻结、备用观察停止、停止处理器中断/恢复和停机清理通过。最新 2593 collect-only；十三文件 221/0，快照加强 2/0，P5 十八文件 248/0 与最后三文件 40/0；按节点最新 445 个不同用例通过。P5/P6 仍未阶段验收或提交，031–036 未冻结；不要重做已通过合同，继续阶段收口与多监听/来源/API 完整验收。
 - P6 合同接续：完整监听/旧订阅/来源命令/账号 HTTP/Web 八文件 95/0；EH 串行改动后来源/监听六文件 81/0，账号/API 在十七文件 215/0 中通过。接阶段验收/混合工作区提交边界，不用重复测试代替阶段交付。
 - [x] P7 / R94（已验收，以下为验收前调查记录）：036 已接匿名 gdata 不借账号、批量不重复公共请求、持久有限认证元数据池/固定次序/成功租约和本进程同账号串行；能力/冷却/共享退避、收费意图/未知结果查回、独立归档 attempt、种子认证及崩溃恢复仍待完成。本轮 2610 collect-only，最新节点共 309 个不同用例通过，非整库；详见 progress。
-- [ ] P8：产物依赖、发布、打包取消
-- [ ] P9：心跳、恢复、预算、清理
-- [ ] P10：全域共享 API、版本/幂等、WS/冲突 UI
+- [x] P8 / R95：产物依赖、发布、打包取消（已验收并本地提交 `89ef4b9`，rc11/037；见 R95 audit）
+- [x] P9 / R96：心跳、恢复、预算、清理（已验收并本地提交 `f60412b`，rc12/038；Linux 守护已由 P12 实跑）
+- [x] P10 / R97：全域共享 API、版本/幂等、WS/冲突 UI（已验收并本地提交 `f03c977`，rc13/039；见 P10 audit）
 - [x] P11: approval rotation, ComicInfo lock-free preparation, thumbnail stale-PENDING race, and fair metadata synchronization (R98 complete; committed locally as 22a29468397f3cdab76f643046c03035889c272f)
-- [ ] P12: final contracts and local acceptance, migration/recovery checks, and Linux guardian execution
+- [x] P12: final contracts and local acceptance, migration/recovery checks, and Linux guardian execution (R99; accepted on Windows and real Linux/Docker)
 
 
 ## R92 / P5 独立交付
@@ -465,7 +466,7 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - [x] 统一身份、031 历史回填、手动原子发布、持久审批后续。
 - [x] 单账号真实监听与共享订阅、旧收件箱恢复兼容。
 - [x] 独立验收并本地提交 `2ea49f2`；447 个不同用例通过；2465 collect-only。
-- [ ] P6 提取验收与阶段提交；P7–P12 按原计划继续。
+- [x] P6 提取验收与阶段提交 `c61af7e`；P7–P12 已全部完成。
 
 
 ## R93 / P6 独立交付
@@ -496,7 +497,7 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - [x] 迁移/进程树/账号/供应商/摄取等 454 个不同相关用例最终通过，2710 collect-only；文档与 R96 audit 同步。Linux 新守护路径尚未实跑，P12 单独验证。
 - [x] 本地提交 f60412b，37 blobs/空暂存区/027–038 已核实，038 冻结；TEMP 精确清理剩余 0。models.py 既有 BOM 排除。
 
-## P10 进行中（未验收、未提交）
+## P10 阶段记录（已完成；2026-10-16 历史快照）
 
 - [x] 元数据原子编辑/抓取、操作查询、旧表单/JS 前置条件与草稿保留、HTTP↔WS 共享回执。
 - [x] 审核原子核心与新 review API；入队失败整体回滚、网络前后版本核对、同键并发重发。
@@ -519,17 +520,17 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - [x] AI单项/供应商/全局验证和模型拉取持久受理，固定原配置/Key信封、互斥claim、断线继续、停机收束、重启UNKNOWN；HTTP/WS/原表单共享202回执，结果页/最近10项恢复。拉取清单添加在保存事务复查配置，拒绝过期选择并保留草稿。六文件134/0、最后三文件29/0、旧页面/合同42/0、DOM root/proxy；3019 collect-only / 120XML当前完整节点最新1408 distinct passed，非整库。
 - [x] 密码库/API Key独立版本、原子写入/安全回执、HTTP/WS/原表单及冲突草稿；原生直接200显示首次明文，删除全局pending_api_key，同键重放不旋转/不再回明文，密码登录专属管理Key。迟到解压成功核对原UUID/版本；真实038升级/DDL回滚/重启与取消后查回执通过。旧入口200/0、核心/迁移/归档46/0、相邻43/0、DOM root/proxy；3039 collect-only /126XML当前节点最新1439 distinct passed，非整库。
 - [x] v2任务/作品控制、账号别名与能力目录，共享入队同来源复用/异来源先停、HTTP幂等头/改名后审计；移除不可达complete_if_ready/_torrent_verify。维护四入口补共享JSON/WS/原表单、固定范围/逐件CAS/精确输入/回执、只读查询/显式续作与缓存回放；原生mobile/desktop放行api/v2。五文件57/0、归档等七文件214/0、旧维护12/0、DOM root/proxy。
-- [ ] 收尾全P10新增合同及旧设置/API/身份/账号/队列集中回归，逐路由和阶段差异最终核验。3071 collect-only/142XML当前最新1579 distinct passed，非整库；P10未验收/暂存/提交，HEAD仍f60412b，不把切片冒充阶段交付。
-- [ ] 全阶段验收后立即暂存代码/正式测试/同步文档、本地提交并核实 SHA；rc12 不提前提升，039 不冻结。
+- [x] 收尾全P10新增合同及旧设置/API/身份/账号/队列集中回归，逐路由和阶段差异最终核验。3071 collect-only/142XML当前最新1579 distinct passed；该收尾最终在 R97 的 3088 collect / 1623 distinct 全阶段验收中完成。
+- [x] 全阶段验收后暂存代码/正式测试/同步文档、本地提交 `f03c977` 并核实 SHA；rc13/039 随提交冻结。
 
-## R97 / P10 整阶段验收（2026-10-16，待本地提交）
+## R97 / P10 整阶段验收（2026-10-16，已提交 `f03c977`）
 
 - [x] 全域共享命令/对象CAS/持久回执，旧HTTP与Web、WS/native和v2任务域共用领域实现。
 - [x] 三类手动来源补共享PUT/表单；画廊合并目标版本贯穿真实停止，目标变化不合并也不重试旧意图。
 - [x] 真实038升级保留旧reference、失败039 DDL整体回滚及guard重新初始化保留；027–038不改。
 - [x] WS取消修前复现/修后收束；集中612/0、相邻76/0、来源组82pass/1时间夹具失败后完整详情39/0，真实DOM root/proxy通过。
 - [x] 3088 collect-only；152XML最新当前节点1623 distinct passed、0failure/error/skip；compileall/CodeGraph/diff-check及用户文档同步。
-- [ ] 立即整阶段暂存、审查、本地提交并核实记录SHA；039随提交冻结，不拆P10切片。仅排除models.py既有BOM。
+- [x] 整阶段暂存、审查、本地提交 `f03c977` 并核实记录 SHA；039 随提交冻结。仅排除 models.py 既有 BOM。
 - [x] P11: approval rotation, ComicInfo lock-free preparation, thumbnail stale-PENDING race, and fair metadata synchronization (R98 complete; committed locally as 22a29468397f3cdab76f643046c03035889c272f)
 
 上文P10“进行中/未验收”和旧计数均为历史快照，本节及P10审计顶部为当前事实。
@@ -544,12 +545,12 @@ Implementation phase 15 (operator-facing bugfix and workflow completion: history
 - [x] Focused P11 regression baseline: 131 passed, 0 failure/error/skip; version `0.3.0rc14`; no new migration.
 - [x] Stage, review, commit, and record the phase SHA before starting P12.
 
-## P12 final acceptance (2026-10-16, in progress)
+## P12 final acceptance (2026-10-17, complete)
 
 - [x] Reproduce the 22 failures from the first full regression; repair historical task error lookup and missing STOPPING gallery state.
 - [x] Synchronize old schema, versioned rename/batch, authenticated SSE and review adapter fixtures without weakening product gates.
 - [x] Nine affected files 141/0; five adjacent review/execution/v2 files 39/0; 3093 collected; compileall/CodeGraph/diff-check passed.
 - [x] Final Windows full regression completed: 3093 passed in 2040.33s, exit 0; JUnit 3093 tests, 0 failure/error/skip. Session 76976 exited; no rerun needed without new changes.
-- [ ] Run POSIX guardian and real toolchain acceptance on Linux/Docker; Docker is absent on this host.
+- [x] Run POSIX guardian and real toolchain acceptance on Linux/Docker; toolchain 15/15, offline fail-closed, 3/3 stages exit 0.
 - [x] Stage and review the P12 Windows checkpoint, then commit it for Linux handoff; keep the pre-existing models.py BOM delta unstaged.
-- [ ] After Linux acceptance, update the final audit and create the final P12 acceptance commit; the checkpoint commit is not final acceptance.
+- [x] After Linux acceptance, update the final audit and create the final P12 acceptance commit; the checkpoint commit is not final acceptance.

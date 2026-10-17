@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import time
 from pathlib import Path
 
 from tests.work_commands import observed_work, observed_review, observed_review_batch
@@ -792,16 +793,28 @@ class TestConvert:
             seed(settings, [(1, "APPROVED", "Book 1")])
             seed_downloaded(settings, 1)
             log_in(client, settings)
-            first = client.post(
-                "/api/v1/works/1/convert",
-                json={**observed_review(client, 1), },
-                headers={CSRF_HEADER: csrf_token(client)},
-            ).json()["job_id"]
-            second = client.post(
-                "/api/v1/works/1/convert",
-                json={**observed_review(client, 1), },
-                headers={CSRF_HEADER: csrf_token(client)},
-            ).json()["job_id"]
+
+            def convert():
+                """Press 打包 once, retrying the documented CAS conflict.
+
+                A background worker changes the job state, and a trigger
+                advances the work revision with it. A real client re-reads the
+                snapshot and retries; a 409 is never a second job.
+                """
+                for _ in range(50):
+                    response = client.post(
+                        "/api/v1/works/1/convert",
+                        json={**observed_review(client, 1), },
+                        headers={CSRF_HEADER: csrf_token(client)},
+                    )
+                    if response.status_code != 409:
+                        assert response.status_code == 200, response.text
+                        return response.json()["job_id"]
+                    time.sleep(0.02)
+                raise AssertionError("convert never stopped conflicting")
+
+            first = convert()
+            second = convert()
 
         assert first == second
 

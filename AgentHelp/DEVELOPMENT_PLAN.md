@@ -297,4 +297,4 @@ v1（`DEVELOPMENT_PLAN.md` 1.0）是从零建设方案，其阶段 1～5 已实�
 - **继承**：v1 已建成的后端架构、数据模型、安全与幂等契约。
 - **取代**：v1 的 UI 与流程控制部分（原阶段 2～5 中的 Web 审核界面设计）。
 - **吸收**：v1 遗留的阶段 6 低配验收、`{category}/{artist}/{title}` 布局，分别并入 R9 与 R8。
-- **保留待办**：BRIDGE profile 协议、加密 RAR fixture 仍为独立待办，不在本次重构范围。
+- **保留待办**：BRIDGE profile 协议仍为独立待办；加密 RAR fixture 已由 `tests/fixtures/rar/` 与真实 7-Zip 测试补齐，不再列入待办。

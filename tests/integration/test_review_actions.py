@@ -27,6 +27,39 @@ def make_settings(root: Path) -> Settings:
     )
 
 
+def gallery_metadata(*, torrents: tuple[dict, ...] = ()) -> httpx.MockTransport:
+    """Answer gdata deterministically instead of reaching the real API.
+
+    Startup enrichment refreshes the gallery and overwrites the torrent
+    columns. Tests that assert routing must therefore control that answer:
+    relying on the public API made the outcome depend on the network and on
+    when the enrichment happened to finish.
+    """
+
+    async def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "gmetadata": [
+                    {
+                        "gid": 4116328,
+                        "token": "c722b9009c",
+                        "title": "Gallery Candidate",
+                        "category": "Doujinshi",
+                        "uploader": "tester",
+                        "filecount": "12",
+                        "rating": "4.5",
+                        "tags": [],
+                        "torrentcount": len(torrents),
+                        "torrents": list(torrents),
+                    }
+                ]
+            },
+        )
+
+    return httpx.MockTransport(handler)
+
+
 def authenticate(client: TestClient, settings: Settings) -> None:
     bootstrap_password = (
         settings.data_path / "bootstrap_admin_password"
@@ -246,7 +279,24 @@ def test_a_gallery_with_a_torrent_routes_to_the_torrent(
             ("4acbd66e5d0518977ece30c343eb75c4ca92b031", candidate_id),
         )
 
-    with TestClient(create_app(settings, telegram_transport=bot_transport()), follow_redirects=False) as client:
+    with TestClient(
+        create_app(
+            settings,
+            telegram_transport=bot_transport(),
+            exhentai_transport=gallery_metadata(
+                torrents=(
+                    {
+                        "hash": "4acbd66e5d0518977ece30c343eb75c4ca92b031",
+                        "name": "Gallery Candidate",
+                        "added": 1_700_000_000,
+                        "tsize": 1,
+                        "fsize": 1,
+                    },
+                )
+            ),
+        ),
+        follow_redirects=False,
+    ) as client:
         authenticate(client, settings)
         detail = client.get(f"/works/{candidate_id}")
         response = client.post(
@@ -287,7 +337,14 @@ def test_archive_download_is_never_an_automatic_route(
             (candidate_id,),
         )
 
-    with TestClient(create_app(settings, telegram_transport=bot_transport()), follow_redirects=False) as client:
+    with TestClient(
+        create_app(
+            settings,
+            telegram_transport=bot_transport(),
+            exhentai_transport=gallery_metadata(),
+        ),
+        follow_redirects=False,
+    ) as client:
         authenticate(client, settings)
         detail = client.get(f"/works/{candidate_id}")
         response = client.post(
