@@ -1,5 +1,9 @@
 # 下载来源与降级链路方案（待确认）
 
+> **R100 更新（2026-10-17）**：本文的 `TORRENT_KEEP_SEEDING`、完成后继续做种与停止做种描述已被
+> `TORRENT_REMOTE_LIFECYCLE_PROPOSAL.md` 取代。当前契约是外部 qB 自行管理种子，EhBot 交付后
+> 立即释放本地任务和活动队列行；本文件仅保留为历史设计记录。
+
 ## 1. 目标与范围变更
 
 Telegram Bot API 的 `getFile` 对单文件有 20 MB 硬上限，超限附件永久失败（`TELEGRAM_FILE_TOO_BIG`，见 `progress.md` 阶段 13）。样本频道里超限的本子是常态（导出中一本 138.7 MB）。

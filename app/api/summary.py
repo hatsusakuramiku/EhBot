@@ -3,8 +3,8 @@
 One request backs the whole dashboard. It is assembled defensively: the torrent
 and Telegraph services are optional, and the connection manager only exists once
 lifespan startup has run, so a missing piece degrades that section rather than
-failing the page. A dashboard that 503s because seeding is switched off would be
-worse than one that omits the seeding count.
+failing the page. A dashboard that 503s because an optional provider is absent
+would be worse than one that omits that provider's section.
 """
 
 from __future__ import annotations

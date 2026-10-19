@@ -101,7 +101,7 @@ async def _preference_form(request, action, section, *, values=None):
     if action == 'limits':
         payload['keep_original'] = checkbox(raw.get('keep_original'))
     if action == 'torrent':
-        for name in ('keep_seeding', 'auto_pack'):
+        for name in ('auto_pack',):
             payload[name] = checkbox(raw.get(name))
     try:
         await SettingsCommands(deps.database(request), deps.system_settings_service(request),

@@ -19,9 +19,11 @@ from app.torrent.client import QBittorrentClient
 from app.torrent.delivery import resolve_content_path, take_delivery
 from app.torrent.fetcher import page_hashes, select_link, torrent_links
 from app.torrent.models import (
+    DEFAULT_TORRENT_CONCURRENCY,
     TorrentClientConfig,
     TorrentError,
     TorrentStatus,
+    parse_torrent_concurrency,
 )
 
 
@@ -77,6 +79,15 @@ def test_a_dictionary_with_unsorted_keys_is_refused() -> None:
         bencode.decode(payload)
 
     assert excinfo.value.code == "TORRENT_FILE_INVALID"
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [(None, DEFAULT_TORRENT_CONCURRENCY), ("", 3), ("2", 2), ("16", 16),
+     ("0", 3), ("17", 3), ("nope", 3)],
+)
+def test_a_stored_torrent_concurrency_is_clamped_by_fallback(stored, expected) -> None:
+    assert parse_torrent_concurrency(stored) == expected
 
 
 @pytest.mark.parametrize(
@@ -172,8 +183,9 @@ async def test_the_add_request_carries_the_fields_that_decide_the_save_path() ->
     async def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/auth/login"):
             return httpx.Response(200, text="Ok.")
-        seen["content_type"] = request.headers["content-type"]
-        seen["body"] = request.content
+        if request.url.path.endswith("/torrents/add"):
+            seen["content_type"] = request.headers["content-type"]
+            seen["body"] = request.content
         return httpx.Response(200, text="Ok.")
 
     client = QBittorrentClient(
@@ -195,6 +207,26 @@ async def test_the_add_request_carries_the_fields_that_decide_the_save_path() ->
     # what lets delivery tell a single archive from a directory.
     assert b'name="root_folder"' not in body
     assert b"application/x-bittorrent" in body
+
+
+@pytest.mark.asyncio
+async def test_force_start_names_only_the_new_hash() -> None:
+    seen: dict[str, str] = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/login"):
+            return httpx.Response(200, text="Ok.")
+        seen.update(dict(httpx.QueryParams(request.content.decode())))
+        return httpx.Response(200, text="Ok.")
+
+    client = QBittorrentClient(
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        make_config(),
+    )
+
+    await client.force_start("a" * 40)
+
+    assert seen == {"hashes": "a" * 40, "value": "true"}
 
 
 @pytest.mark.asyncio
@@ -262,8 +294,13 @@ async def test_a_torrent_the_client_already_holds_is_not_an_error() -> None:
     precisely on the jobs that were already parked correctly.
     """
 
+    force_started: list[bytes] = []
+
     async def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/auth/login"):
+            return httpx.Response(200, text="Ok.")
+        if request.url.path.endswith("/torrents/setForceStart"):
+            force_started.append(request.content)
             return httpx.Response(200, text="Ok.")
         return httpx.Response(409, text="Conflict")
 
@@ -272,7 +309,8 @@ async def test_a_torrent_the_client_already_holds_is_not_an_error() -> None:
         make_config(),
     )
 
-    await client.add_torrent(build_torrent(), "a" * 40)
+    assert await client.add_torrent(build_torrent(), "a" * 40) is True
+    assert force_started == []
 
 
 @pytest.mark.asyncio

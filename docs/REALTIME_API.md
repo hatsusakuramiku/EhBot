@@ -276,7 +276,7 @@ P10 已下载域：`api.downloaded_batch` 的 body 包含 action/candidate_ids/�
 
 路径 AI 大表单提交 `path_source/ai_prompt/ai_batch_size/ai_concurrency/ai_fallback_to_rules/ai_stream/ai_default_include_current/auto_series`，数字必须合法，开关省略为 false；全部校验后一次事务保存。独立 prompt 命令提交 `prompt`，空字符串恢复随版本更新的默认提示词，与大表单共用 `path-ai` 版本，使用独立幂等键。两种模型来源命令提交 `model_source`（`default` 或 `custom`），各自独立版本；旧表单 `ai_model_source` 与 JSON 归一。开启 `auto_series` 时在最终写事务内复查总开关和当前选择的有效链，前置条件已变化则返回 `SERIES_AI_UNAVAILABLE`，不保存任何面板字段。命令仅返回固定 `scope/revision/status`，当前设置另 GET；HTTP/WS/原表单同键重发共享回执。
 
-qBittorrent 命令的 JSON 未提交字段保持原值，密码空值与省略均保留已保存密码，拒绝把 `********` 当成新密码。敏感命令内容以私有主密钥的 HMAC 裁决，普通回执只有 scope/revision/status，不保存密码或可离线猜测的裸摘要。原表单将未勾选开关显式转换为 false；跨通道重发须使用同一组已规范化字段。原实例与 attempt 的远端归属保护独立于配置编辑版本，保存配置不会绕过停止确认。
+qBittorrent 命令的 JSON 未提交字段保持原值，密码空值与省略均保留已保存密码，拒绝把 `********` 当成新密码。敏感命令内容以私有主密钥的 HMAC 裁决，普通回执只有 scope/revision/status，不保存密码或可离线猜测的裸摘要。原表单将未勾选开关显式转换为 false；跨通道重发须使用同一组已规范化字段。原实例与 attempt 只用于读取进度和内容路径；取消、重试、切源不等待远端归属或停止确认，保存配置也不会触发远端删除。
 
 `GET /api/v1/settings/archive` 中的 profiles 各自返回 profile_uuid/revision。`PUT /api/v1/settings/archive/profiles/{name}` 修改已登记的工具，需 profile_uuid、整数expected_revision及idempotency_key，可部分提交enabled/executable_path/timeout_seconds。启停与字段保存共用逐条版本；缺条件428，过期409，原配置删除或名称/编号复用410；成功只返回固定{name, profile_uuid, revision, status: COMPLETED}，当前值另GET。原 `/archive-settings/profiles/{name}` 表单使用同一处理器，不补最新版本；WS从相同路由目录取得命令。
 

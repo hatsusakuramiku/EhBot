@@ -89,7 +89,7 @@ def test_duplicate_tokens_merge_sources_manual_metadata_and_terminal_history(tmp
             candidate(c, 3, "third")
 
 
-@pytest.mark.parametrize("conflict", ["manual_metadata", "manual_pin", "review", "two_live_tasks", "unconfirmed_remote"])
+@pytest.mark.parametrize("conflict", ["manual_metadata", "manual_pin", "review", "two_live_tasks"])
 def test_conflicts_roll_back_ddl_data_and_version_then_allow_repaired_retry(tmp_path, conflict):
     db = legacy_database(tmp_path)
     with db.connection() as c:
@@ -103,11 +103,6 @@ def test_conflicts_roll_back_ddl_data_and_version_then_allow_repaired_retry(tmp_
         elif conflict == "two_live_tasks":
             job(c, 1, 1, "PENDING")
             job(c, 2, 2, "PENDING")
-        elif conflict == "unconfirmed_remote":
-            for cid in (1, 2):
-                task = job(c, cid, cid)
-                c.execute("INSERT INTO queue_remote_resources(resource_id, task_id, attempt_id, legacy_job_id, instance_url, digest, ownership_tag, ownership, status) "
-                          "VALUES(?, ?, 'attempt', ?, 'fixture://remote', 'digest', 'tag', 'OWNED', 'REGISTERED')", (str(cid), task, cid))
     with pytest.raises(IngestError):
         upgrade(db)
     assert_rolled_back(db)
@@ -116,10 +111,40 @@ def test_conflicts_roll_back_ddl_data_and_version_then_allow_repaired_retry(tmp_
         c.execute("UPDATE work_archive_paths SET is_manual = 0")
         c.execute("UPDATE candidates SET status = 'APPROVED'")
         c.execute("UPDATE download_jobs SET state = 'CANCELLED'")
-        c.execute("UPDATE queue_remote_resources SET status = 'STOP_CONFIRMED'")
     upgrade(db)
     with db.connection() as c:
         assert c.execute("SELECT count(*) FROM candidates").fetchone() == (1,)
+        assert c.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_legacy_remote_handles_do_not_block_merge_and_are_released(tmp_path):
+    db = legacy_database(tmp_path)
+    with db.connection() as c:
+        candidate(c, 1, "first", status="APPROVED")
+        candidate(c, 2, "second", status="APPROVED")
+        for cid in (1, 2):
+            c.execute(
+                "INSERT INTO download_jobs(id, candidate_id, idempotency_key, provider, state) "
+                "VALUES(?, ?, ?, 'EH_TORRENT', 'COMPLETED')",
+                (cid, cid, f"torrent-{cid}"),
+            )
+            task = c.execute(
+                "SELECT task_id FROM download_jobs WHERE id = ?", (cid,)
+            ).fetchone()[0]
+            c.execute(
+                "INSERT INTO queue_remote_resources(resource_id, task_id, attempt_id, legacy_job_id, "
+                "instance_url, digest, ownership_tag, ownership, status) "
+                "VALUES(?, ?, 'attempt', ?, 'fixture://remote', 'digest', 'tag', 'OWNED', 'REGISTERED')",
+                (str(cid), task, cid),
+            )
+
+    upgrade(db)
+
+    with db.connection() as c:
+        assert c.execute("SELECT count(*) FROM candidates").fetchone() == (1,)
+        assert c.execute("SELECT ex_gid FROM candidates").fetchone() == (123,)
+        assert c.execute("SELECT count(*) FROM queue_remote_resources").fetchone() == (0,)
+        assert c.execute("SELECT max(version) FROM schema_migrations").fetchone() == (41,)
         assert c.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
@@ -211,15 +236,110 @@ def test_proven_source_gallery_upgrades_unidentified_candidate(tmp_path):
         assert c.execute("SELECT unique_key, candidate_id FROM ingest_entries").fetchone() == ("eh:gallery:987", 1)
 
 
-def test_conflicting_source_gallery_aborts_upgrade_instead_of_misassociating(tmp_path):
+def test_shared_source_merges_unidentified_candidates_before_gallery_update(tmp_path):
+    db = legacy_database(tmp_path)
+    with db.connection() as c:
+        candidate(c, 1, "unused", gid=None)
+        candidate(c, 2, "unused", gid=None)
+        source(c, 1, 1, text="https://e-hentai.org/g/987/linktoken/")
+        c.execute("INSERT INTO candidate_messages VALUES(2, 1)")
+    upgrade(db)
+    with db.connection() as c:
+        assert c.execute("SELECT id, ex_gid, ex_gallery_token FROM candidates").fetchall() == [
+            (1, 987, "linktoken"),
+        ]
+        assert c.execute("SELECT candidate_id FROM candidate_messages WHERE source_message_id = 1").fetchall() == [(1,)]
+        assert c.execute("SELECT unique_key, candidate_id FROM ingest_entries").fetchall() == [
+            ("eh:gallery:987", 1),
+        ]
+
+
+def test_separate_sources_for_the_same_inferred_gallery_merge_candidates(tmp_path):
+    db = legacy_database(tmp_path)
+    with db.connection() as c:
+        candidate(c, 1, "first", gid=None)
+        candidate(c, 2, "second", gid=None)
+        source(c, 1, 1, text="https://e-hentai.org/g/987/linktoken/")
+        source(c, 2, 2, chat=-1000000000888, text="https://e-hentai.org/g/987/linktoken/")
+    upgrade(db)
+    with db.connection() as c:
+        assert c.execute("SELECT id, ex_gid, ex_gallery_token FROM candidates").fetchall() == [
+            (1, 987, "linktoken"),
+        ]
+        assert c.execute("SELECT candidate_id FROM candidate_messages ORDER BY source_message_id").fetchall() == [
+            (1,), (1,),
+        ]
+        assert c.execute("SELECT unique_key, candidate_id FROM ingest_entries").fetchall() == [
+            ("eh:gallery:987", 1),
+        ]
+
+
+def test_conflicting_inferred_galleries_quarantine_the_later_observation(tmp_path):
+    db = legacy_database(tmp_path)
+    with db.connection() as c:
+        candidate(c, 1, "unused", gid=None)
+        source(c, 1, 1, text="https://e-hentai.org/g/987/firsttoken/")
+        source(c, 2, 1, chat=-1000000000888, text="https://e-hentai.org/g/988/secondtoken/")
+    upgrade(db)
+    with db.connection() as c:
+        assert c.execute("SELECT id, ex_gid, ex_gallery_token FROM candidates").fetchall() == [
+            (1, 987, "firsttoken"),
+        ]
+        assert c.execute("SELECT ex_gid, ex_gallery_token FROM source_messages WHERE id = 1").fetchone() == (
+            987, "firsttoken",
+        )
+        assert c.execute("SELECT ex_gid, ex_gallery_token FROM source_messages WHERE id = 2").fetchone() == (None, None)
+        assert c.execute(
+            "SELECT unique_key, processing_state, candidate_id, error_code FROM ingest_entries ORDER BY unique_key"
+        ).fetchall() == [
+            ("eh:gallery:987", "LINKED", 1, None),
+            ("tg:channel:888:2", "BLOCKED", None, "INGEST_HISTORICAL_SOURCE_CONFLICT"),
+        ]
+
+
+def test_conflicting_source_gallery_quarantines_the_observation(tmp_path):
     db = legacy_database(tmp_path)
     with db.connection() as c:
         candidate(c, 1, "first")
         candidate(c, 2, "second", gid=456)
         source(c, 1, 1, text="https://exhentai.org/g/456/linktoken/")
-    with pytest.raises(IngestError, match="INGEST_HISTORICAL_SOURCE_CONFLICT"):
-        upgrade(db)
-    assert_rolled_back(db)
+    upgrade(db)
+    with db.connection() as c:
+        assert c.execute("SELECT id, ex_gid, ex_gallery_token FROM candidates ORDER BY id").fetchall() == [
+            (1, 123, "first"),
+            (2, 456, "second"),
+        ]
+        assert c.execute("SELECT ex_gid, ex_gallery_token FROM source_messages WHERE id = 1").fetchone() == (None, None)
+        assert c.execute(
+            "SELECT unique_key, processing_state, candidate_id, error_code FROM ingest_entries ORDER BY unique_key"
+        ).fetchall() == [
+            ("eh:gallery:123", "LINKED", 1, None),
+            ("eh:gallery:456", "LINKED", 2, None),
+            ("tg:channel:777:1", "BLOCKED", None, "INGEST_HISTORICAL_SOURCE_CONFLICT"),
+        ]
+
+
+def test_two_candidates_with_different_galleries_quarantine_their_shared_source(tmp_path):
+    db = legacy_database(tmp_path)
+    with db.connection() as c:
+        candidate(c, 1, "first")
+        candidate(c, 2, "second", gid=456)
+        source(c, 1, 1)
+        c.execute("INSERT INTO candidate_messages VALUES(2, 1)")
+    upgrade(db)
+    with db.connection() as c:
+        assert c.execute("SELECT id, ex_gid, ex_gallery_token FROM candidates ORDER BY id").fetchall() == [
+            (1, 123, "first"),
+            (2, 456, "second"),
+        ]
+        assert c.execute("SELECT ex_gid, ex_gallery_token FROM source_messages WHERE id = 1").fetchone() == (None, None)
+        assert c.execute(
+            "SELECT unique_key, processing_state, candidate_id, error_code FROM ingest_entries ORDER BY unique_key"
+        ).fetchall() == [
+            ("eh:gallery:123", "LINKED", 1, None),
+            ("eh:gallery:456", "LINKED", 2, None),
+            ("tg:channel:777:1", "BLOCKED", None, "INGEST_HISTORICAL_SOURCE_CONFLICT"),
+        ]
 
 
 def test_offline_snapshot_restores_030_identity_and_history_after_upgrade(tmp_path):

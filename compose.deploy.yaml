@@ -53,7 +53,6 @@ services:
       TORRENT_ENABLED: "true"
       TORRENT_POLL_SECONDS: "15"
       TORRENT_CATEGORY: "ehbot"
-      TORRENT_KEEP_SEEDING: "true"
       TZ: "Asia/Shanghai"
       LOG_LEVEL: "INFO"
       LOG_TO_FILE: "true"

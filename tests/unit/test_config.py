@@ -49,15 +49,13 @@ def test_torrent_settings_fall_back_to_safe_defaults(
     monkeypatch.setenv("TORRENT_POLL_SECONDS", "not-a-number")
     monkeypatch.setenv("TORRENT_CATEGORY", "   ")
     monkeypatch.setenv("TORRENT_ENABLED", "false")
-    monkeypatch.setenv("TORRENT_KEEP_SEEDING", "false")
 
     settings = Settings.from_env()
 
     assert settings.torrent_poll_seconds == 15
     assert settings.torrent_category == "ehbot"
     assert settings.torrent_enabled is False
-    # Not defaulted: dropping a seed is only ever done when asked.
-    assert settings.torrent_keep_seeding is False
+    assert not hasattr(settings, "torrent_keep_seeding")
 
 
 def test_info_is_the_default_and_suppresses_access_logs(

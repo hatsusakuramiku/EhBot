@@ -15,15 +15,13 @@ def candidate_record(connection, candidate_id: int) -> dict:
 
 
 def needs_stop(connection, candidate_id: int) -> bool:
-    """Include live tasks, unresolved remote resources and durable cleanup."""
+    """Include live tasks, pending operations and durable cleanup."""
     return connection.execute(
         "SELECT 1 FROM queue_tasks WHERE candidate_id = ? AND status NOT IN "
         "('COMPLETED', 'FAILED', 'CANCELLED', 'REMOVED', 'CONVERSION_COMPLETED', 'CONVERSION_FAILED') "
-        "UNION ALL SELECT 1 FROM queue_remote_resources r JOIN queue_tasks t ON t.task_id = r.task_id "
-        "WHERE t.candidate_id = ? AND r.status <> 'STOP_CONFIRMED' "
         "UNION ALL SELECT 1 FROM queue_operations WHERE candidate_id = ? AND status NOT IN ('COMPLETED', 'FAILED') "
         "UNION ALL SELECT 1 FROM queue_removals WHERE candidate_id = ? AND status = 'PENDING' LIMIT 1",
-        (candidate_id,) * 4,
+        (candidate_id,) * 3,
     ).fetchone() is not None
 
 

@@ -43,7 +43,7 @@
 
 内容：
 - 按域实现只读 API：`summary`、`candidates`、`works/{id}`、`queue`、`history`。
-- 实现写 API：批量审核、任务动作（pause/resume/cancel/retry/stop-seeding/switch-source）、元数据 PATCH。
+- 实现写 API：批量审核、任务动作（pause/resume/cancel/retry/switch-source）、元数据 PATCH。
 - 抽出 `ReviewOrchestrator`：选源与「审核→入队」不再是 `create_app` 闭包，页面与 API 走同一条路径。
 - SSE 接入下载 worker：在 `_process_one` 单点推送（而非逐个终态分支）。
 
@@ -102,7 +102,7 @@
 >
 > **`live` 决定要不要轮询**：全部可见任务都停在暂停/等待操作者时，页面完全停止发请求；这才是空闲标签页不再每 2 秒唤醒进程的原因。停滞种子仍算 `live`——它坐在「需干预」里，但只有下一次请求才能发现来了做种者。
 >
-> **顺带修掉的既有缺陷**：`ui.html` 的 `badge` 宏把原始枚举写进 `title`，于是 `WAITING_TORRENT` 出现在悬浮提示和无障碍树里、被屏幕阅读器读出来——正是状态词表要堵的那个漏，只是低了一层；改为 `data-code`。旧页面在一处写「下载完成，正在做种」、另一处什么都不说，做种状态因此新增为**行内注记**（`NOTE_SEEDING`，状态仍是 `COMPLETED`），而不是又一处模板里的中文。`EVENT_LIBRARY` 随书库域一并删除——留着等于让客户端订阅一个永远没有发布者的事件名。
+> **顺带修掉的既有缺陷**：`ui.html` 的 `badge` 宏把原始枚举写进 `title`，于是 `WAITING_TORRENT` 出现在悬浮提示和无障碍树里、被屏幕阅读器读出来——正是状态词表要堵的那个漏，只是低了一层；改为 `data-code`。旧页面在一处写「下载完成，正在做种」、另一处什么都不说；该行内注记已在 R100 随外部 qB 生命周期收口一并移除，完成交付即离开活动队列。`EVENT_LIBRARY` 随书库域一并删除——留着等于让客户端订阅一个永远没有发布者的事件名。
 
 ### 阶段 R5：候选域与审核流程（4～5 人日）✅ 已完成
 
@@ -202,7 +202,7 @@
 >
 > **两条只有浏览器解析器才拦得住的规则，由 `tests/integration/markup.py` 锁住**。其一：HTML 不允许表单嵌套——嵌在另一个表单里的 `<form>` 开始标签会被**忽略**，其子节点连同提交按钮并入外层表单。R9 就是在这里发现 `/activity` 每一行的操作按钮从来没生效过：它们都提交到 `/activity/jobs/batch` 且不带 `action`，页面全程 200。改用按钮上的 `formaction`（`candidates.html` 早已为同一原因记下这个写法）。`<template>` 内的内容豁免，这正是被 teleport 的对话框表单合法的原因。其二：`x-teleport="body"` 会把对话框搬出它所在的表单，所以其中的提交按钮要靠 HTML 的 `form="<id>"` 重新接回——这就是 `ui.confirm` 新增 `form`/`field`/`value`/`formaction` 参数的由来。
 >
-> **二次确认只给破坏性与花钱的动作**：取消任务（单行与批量）、驳回候选（单件与批量）、切换停滞种子的来源、ExHentai Archive Download、断开 Telegram/ExHentai 连接、删除密码条目。重试、继续、暂停、通过、停止做种仍是一次点击——给每个按钮都加确认，等于教操作员不读就关掉。
+> **二次确认只给破坏性与花钱的动作**：取消任务（单行与批量）、驳回候选（单件与批量）、切换停滞种子的来源、ExHentai Archive Download、断开 Telegram/ExHentai 连接、删除密码条目。重试、继续、暂停、通过仍是一次点击——给每个按钮都加确认，等于教操作员不读就关掉。
 >
 > **骨架屏由脚本撤下，不靠动画自己过期**：`.ui-card-cover` 在有图可等时带 `data-pending="true"`，`ui.js` 在图片 `load` 或 `error` 时摘掉。CSS 看不到图片的加载状态，而 `loading="lazy"` 意味着请求可能要等到卡片滚进视口才发出；`load` 不冒泡，所以监听器必须在 document 上**捕获**。
 >

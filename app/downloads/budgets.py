@@ -1,7 +1,10 @@
 """Initial queue bounds, checked in the same transaction as reservation."""
 
+from app.torrent.models import (
+    TORRENT_CONCURRENCY_SETTING_KEY,
+    parse_torrent_concurrency,
+)
 
-REMOTE_INFLIGHT = 1
 MAX_AUTO_RECOVERIES = 3
 
 
@@ -27,10 +30,17 @@ def local_available(database, connection, kind):
     return True
 
 
-def remote_available(connection, task_id=None):
-    count = connection.execute("SELECT count(*) FROM ("
-        "SELECT task_id FROM queue_remote_resources WHERE status <> 'STOP_CONFIRMED' AND download_finished = 0 "
-        "UNION SELECT task_id FROM download_jobs WHERE provider = 'EH_TORRENT' "
-        "AND state IN ('DOWNLOADING', 'WAITING_TORRENT', 'STOPPING')) "
-        'WHERE (? IS NULL OR task_id <> ?)', (task_id, task_id)).fetchone()[0]
-    return count < REMOTE_INFLIGHT
+def remote_available(connection, task_id=None, *, limit=None):
+    if limit is None:
+        row = connection.execute(
+            "SELECT value FROM archive_settings WHERE key = ?",
+            (TORRENT_CONCURRENCY_SETTING_KEY,),
+        ).fetchone()
+        limit = parse_torrent_concurrency(row[0] if row is not None else None)
+    count = connection.execute(
+        "SELECT count(*) FROM download_jobs WHERE provider = 'EH_TORRENT' "
+        "AND state IN ('DOWNLOADING', 'WAITING_TORRENT', 'STOPPING') "
+        "AND (? IS NULL OR task_id <> ?)",
+        (task_id, task_id),
+    ).fetchone()[0]
+    return count < limit

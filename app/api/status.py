@@ -271,19 +271,6 @@ ATTENTION_STATUS: dict[str, StatusView] = {
     "FAILED": _view("FAILED", "任务失败", TONE_DANGER),
 }
 
-#: What a row is doing that its lifecycle state does not name. A torrent whose
-#: payload the client is still sharing is `COMPLETED` as far as the pipeline is
-#: concerned, and「已完成」on its own tells an operator the job has stopped using
-#: their upstream -- which is exactly what it has not done. A note is a second
-#: badge beside the state, never a replacement for it: the state stays
-#: `COMPLETED`, so grouping, history and the JSON contract are unchanged.
-NOTE_SEEDING = "SEEDING"
-
-ROW_NOTE_STATUS: dict[str, StatusView] = {
-    NOTE_SEEDING: _view(NOTE_SEEDING, "正在做种", TONE_ACTIVE),
-    "SEEDING_STOPPING": _view("SEEDING_STOPPING", "正在做种（停止待确认）", TONE_WAITING),
-}
-
 #: The three stages one work passes through. A candidate, a download in flight
 #: and a packaged book are the same row at different points, which is why they
 #: share one detail page; the stage decides which actions that page offers, and
@@ -692,18 +679,6 @@ def is_live(code: str | None) -> bool:
     return status_view(code).live
 
 
-def row_note_view(code: str | None) -> StatusView | None:
-    """Resolve a row note, or None when the row has nothing extra to say.
-
-    Unknown notes return None rather than a fallback badge: unlike a state, a
-    note is optional by design, so an unrecognised one is better left unsaid
-    than rendered as a raw code beside a perfectly good state.
-    """
-    if not code:
-        return None
-    return ROW_NOTE_STATUS.get(code)
-
-
 def work_stage_view(stage: str | None) -> StatusView:
     """Resolve a work's stage into its label and tone."""
     return WORK_STAGE_STATUS.get(
@@ -884,13 +859,11 @@ __all__ = [
     "DEPENDENCY_STATUS",
     "DOWNLOAD_STATUS",
     "METADATA_SOURCE_STATUS",
-    "NOTE_SEEDING",
     "PATH_ORIGIN_AI",
     "PATH_ORIGIN_STATUS",
     "PROVIDER_STATUS",
     "QUEUE_GROUP_STATUS",
     "REVIEW_ACTION_STATUS",
-    "ROW_NOTE_STATUS",
     "RULE_ACTION_STATUS",
     "SETTINGS_AI",
     "SETTINGS_ARCHIVE",
@@ -933,7 +906,6 @@ __all__ = [
     "provider_label",
     "queue_group_view",
     "review_action_view",
-    "row_note_view",
     "rule_action_view",
     "settings_section_view",
     "status_label",

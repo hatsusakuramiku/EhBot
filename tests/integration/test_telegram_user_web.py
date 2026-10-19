@@ -84,6 +84,14 @@ class PhoneCodeInvalidError(Exception):
     pass
 
 
+class PhoneCodeExpiredError(Exception):
+    pass
+
+
+class PasswordHashInvalidError(Exception):
+    pass
+
+
 class StubTelethonClient:
     """One stub standing in for Telethon across a whole app lifetime."""
 
@@ -110,6 +118,7 @@ class StubTelethonClient:
 
     async def send_code_request(self, phone: str):
         self._script["phone"] = phone
+        self._script["code_consumed"] = False
 
         class Sent:
             phone_code_hash = "hash-abc"
@@ -118,14 +127,23 @@ class StubTelethonClient:
 
     async def sign_in(self, **kwargs):
         if "password" in kwargs:
+            # A password cannot be checked before Telegram has accepted the
+            # code for this auth key; the real API repeats the 2FA refusal.
+            if self._script.get("needs_password"):
+                raise SessionPasswordNeededError()
             if kwargs["password"] != self._script.get("password"):
-                raise Exception("PasswordHashInvalidError")
+                raise PasswordHashInvalidError()
             return None
+        # Telegram consumes the code when it is accepted; sending it again --
+        # including after a 2FA prompt -- is an expired code, not a success.
+        if self._script.get("code_consumed"):
+            raise PhoneCodeExpiredError()
+        if kwargs.get("code") != self._script.get("code"):
+            raise PhoneCodeInvalidError()
+        self._script["code_consumed"] = True
         if self._script.get("needs_password"):
             self._script["needs_password"] = False
             raise SessionPasswordNeededError()
-        if kwargs.get("code") != self._script.get("code"):
-            raise PhoneCodeInvalidError()
         return None
 
     async def get_me(self):
@@ -318,6 +336,120 @@ def test_a_two_factor_account_is_asked_for_its_password(tmp_path: Path) -> None:
     assert finished.status_code == 200
     assert status["telegram_user"]["state"]["code"] == "connected"
     assert status["telegram_user"]["identity"] == "@bigfiles"
+
+
+def test_two_factor_accepts_code_and_password_in_one_submission(tmp_path: Path) -> None:
+    """An operator who fills both fields must not have the code skipped."""
+    app, settings, _ = make_app(
+        tmp_path,
+        {
+            "code": "12345",
+            "needs_password": True,
+            "password": "vault-pass",
+            "session": "session-2fa-combined",
+            "payload": b"x",
+        },
+    )
+    with TestClient(app) as client:
+        authenticate(client, settings)
+        account, challenge = start_account_login(client)
+        finished = account_command(
+            client, "login-complete", account,
+            challenge_id=challenge, code="12345", password="vault-pass",
+        )
+        enabled = account_command(client, "enable", finished.json()["result"])
+
+    assert finished.status_code == 200
+    assert finished.json()["result"]["verified"] is True
+    assert enabled.status_code == 200
+
+
+def test_two_factor_password_step_ignores_the_consumed_code(tmp_path: Path) -> None:
+    """The browser keeps the code after a 2FA prompt; resending it must not fail."""
+    app, settings, _ = make_app(
+        tmp_path,
+        {
+            "code": "12345",
+            "needs_password": True,
+            "password": "vault-pass",
+            "session": "session-2fa-retained-code",
+            "payload": b"x",
+        },
+    )
+    with TestClient(app) as client:
+        authenticate(client, settings)
+        account, challenge = start_account_login(client)
+        awaiting = account_command(
+            client, "login-complete", account,
+            challenge_id=challenge, code="12345", password="",
+        )
+        finished = account_command(
+            client, "login-complete", account,
+            challenge_id=challenge, code="12345", password="vault-pass",
+        )
+        enabled = account_command(client, "enable", finished.json()["result"])
+
+    assert awaiting.status_code == 400
+    assert awaiting.json()["error"]["code"] == "TELEGRAM_USER_PASSWORD_NEEDED"
+    assert finished.status_code == 200
+    assert finished.json()["result"]["verified"] is True
+    assert enabled.status_code == 200
+
+
+def test_a_wrong_code_with_a_password_does_not_complete_login(tmp_path: Path) -> None:
+    app, settings, _ = make_app(
+        tmp_path,
+        {
+            "code": "12345",
+            "needs_password": True,
+            "password": "vault-pass",
+            "session": "session-2fa-wrong-code",
+            "payload": b"x",
+        },
+    )
+    with TestClient(app) as client:
+        authenticate(client, settings)
+        account, challenge = start_account_login(client)
+        refused = account_command(
+            client, "login-complete", account,
+            challenge_id=challenge, code="00000", password="vault-pass",
+        )
+
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "TELEGRAM_USER_CODE_INVALID"
+
+
+def test_a_wrong_combined_password_keeps_the_consumed_code_out_of_the_retry(
+    tmp_path: Path,
+) -> None:
+    app, settings, _ = make_app(
+        tmp_path,
+        {
+            "code": "12345",
+            "needs_password": True,
+            "password": "vault-pass",
+            "session": "session-2fa-wrong-password",
+            "payload": b"x",
+        },
+    )
+    with TestClient(app) as client:
+        authenticate(client, settings)
+        account, challenge = start_account_login(client)
+        refused = account_command(
+            client, "login-complete", account,
+            challenge_id=challenge, code="12345", password="wrong-pass",
+        )
+        finished = account_command(
+            client, "login-complete", account,
+            challenge_id=challenge, code="12345", password="vault-pass",
+        )
+        enabled = account_command(client, "enable", finished.json()["result"])
+
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "TELEGRAM_USER_PASSWORD_INVALID"
+    assert finished.status_code == 200
+    assert finished.json()["result"]["verified"] is True
+    assert enabled.status_code == 200
 
 
 def test_a_wrong_code_keeps_the_login_open(tmp_path: Path) -> None:

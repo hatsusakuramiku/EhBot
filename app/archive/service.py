@@ -58,7 +58,14 @@ from app.conversion.naming import (
 from app.db.database import Database
 from app.private_files import write_private_text
 from app.storage.readiness import ensure_writable_directory
-from app.torrent.models import TorrentClientConfig
+from app.torrent.models import (
+    DEFAULT_TORRENT_CONCURRENCY,
+    MAX_TORRENT_CONCURRENCY,
+    MIN_TORRENT_CONCURRENCY,
+    TORRENT_CONCURRENCY_SETTING_KEY,
+    TorrentClientConfig,
+    parse_torrent_concurrency,
+)
 
 
 MASTER_KEY_NAME = "archive_password_key"
@@ -175,8 +182,8 @@ SETTING_TORRENT_PASSWORD = "torrent_client_password"
 SETTING_TORRENT_CATEGORY = "torrent_category"
 SETTING_TORRENT_SAVE_PATH = "torrent_save_path"
 SETTING_TORRENT_LOCAL_SAVE_PATH = "torrent_local_save_path"
-SETTING_TORRENT_KEEP_SEEDING = "torrent_keep_seeding"
 SETTING_TORRENT_AUTO_PACK = "torrent_auto_pack"
+SETTING_TORRENT_CONCURRENCY = TORRENT_CONCURRENCY_SETTING_KEY
 #: Auto-pack on any download completion (Telegram, ExHentai, Telegraph, and
 #: the torrent route), independent of the torrent-specific toggle above.
 SETTING_AUTO_PACK_AFTER_DOWNLOAD = "auto_pack_after_download"
@@ -221,14 +228,12 @@ class ArchiveSettingsService:
         default_library_path: Path | None = None,
         default_work_path: Path | None = None,
         default_torrent_category: str = "ehbot",
-        default_torrent_keep_seeding: bool = True,
     ) -> None:
         self._database = database
         self._data_path = data_path
         self._default_library_path = default_library_path
         self._default_work_path = default_work_path
         self._default_torrent_category = default_torrent_category
-        self._default_torrent_keep_seeding = default_torrent_keep_seeding
 
     @property
     def tools_path(self) -> Path:
@@ -376,16 +381,14 @@ class ArchiveSettingsService:
             local_save_path=stored.get(
                 SETTING_TORRENT_LOCAL_SAVE_PATH, ""
             ),
-            keep_seeding=stored.get(
-                SETTING_TORRENT_KEEP_SEEDING,
-                "1" if self._default_torrent_keep_seeding else "0",
-            )
-            not in {"0", "false", "no"},
             # Off unless the operator turned it on: packing publishes to the
             # library, and doing that without being asked would bypass the
             # review the rest of the pipeline is built around.
             auto_pack=stored.get(SETTING_TORRENT_AUTO_PACK, "0")
             in {"1", "true", "yes"},
+            concurrency=parse_torrent_concurrency(
+                stored.get(SETTING_TORRENT_CONCURRENCY)
+            ),
         )
 
     async def torrent_client_view(self) -> dict[str, object]:
@@ -397,8 +400,12 @@ class ArchiveSettingsService:
             "category": config.category,
             "save_path": config.save_path,
             "local_save_path": config.local_save_path,
-            "keep_seeding": config.keep_seeding,
             "auto_pack": config.auto_pack,
+            "concurrency": config.concurrency,
+            "concurrency_bounds": {
+                "minimum": MIN_TORRENT_CONCURRENCY,
+                "maximum": MAX_TORRENT_CONCURRENCY,
+            },
             "configured": config.is_configured,
             "password_set": bool(config.password),
         }
@@ -421,6 +428,30 @@ class ArchiveSettingsService:
         local_save_path = str(
             values.get("local_save_path") or ""
         ).strip()
+        if "concurrency" not in values:
+            stored = await self._database.archive_settings()
+            concurrency = parse_torrent_concurrency(
+                stored.get(SETTING_TORRENT_CONCURRENCY)
+            )
+        else:
+            raw_concurrency = str(values.get("concurrency") or "").strip()
+            if not raw_concurrency:
+                concurrency = DEFAULT_TORRENT_CONCURRENCY
+            else:
+                try:
+                    concurrency = int(raw_concurrency)
+                except ValueError as exc:
+                    raise ArchiveSettingsError(
+                        "TORRENT_CONCURRENCY_INVALID",
+                        f"种子并发数必须是整数（{MIN_TORRENT_CONCURRENCY}–"
+                        f"{MAX_TORRENT_CONCURRENCY}）",
+                    ) from exc
+                if not MIN_TORRENT_CONCURRENCY <= concurrency <= MAX_TORRENT_CONCURRENCY:
+                    raise ArchiveSettingsError(
+                        "TORRENT_CONCURRENCY_INVALID",
+                        f"种子并发数必须在 {MIN_TORRENT_CONCURRENCY} 到 "
+                        f"{MAX_TORRENT_CONCURRENCY} 之间",
+                    )
         auto_pack = bool(values.get("auto_pack"))
         if auto_pack and not local_save_path:
             # Automatic packing reads the finished payload without an operator
@@ -467,10 +498,8 @@ class ArchiveSettingsService:
                 values.get("save_path") or ""
             ).strip(),
             SETTING_TORRENT_LOCAL_SAVE_PATH: local_save_path,
-            SETTING_TORRENT_KEEP_SEEDING: (
-                "1" if values.get("keep_seeding") else "0"
-            ),
             SETTING_TORRENT_AUTO_PACK: "1" if auto_pack else "0",
+            SETTING_TORRENT_CONCURRENCY: str(concurrency),
         }
         password = str(values.get("password") or "")
         if password:
@@ -1074,7 +1103,6 @@ __all__ = [
     "SETTING_LIBRARY_PATH",
     "SETTING_TORRENT_AUTO_PACK",
     "SETTING_TORRENT_CATEGORY",
-    "SETTING_TORRENT_KEEP_SEEDING",
     "SETTING_TORRENT_LOCAL_SAVE_PATH",
     "SETTING_TORRENT_PASSWORD",
     "SETTING_TORRENT_SAVE_PATH",

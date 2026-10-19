@@ -85,7 +85,6 @@ class Settings:
     torrent_enabled: bool = True
     torrent_poll_seconds: int = 15
     torrent_category: str = "ehbot"
-    torrent_keep_seeding: bool = True
     thumbnails_enabled: bool = True
     # The environment supplies the level used before SQLite opens. The WebUI's
     # persisted value replaces it after startup and on each settings save.
@@ -142,7 +141,6 @@ class Settings:
             torrent_category=(
                 os.getenv("TORRENT_CATEGORY", "").strip() or "ehbot"
             ),
-            torrent_keep_seeding=_read_bool("TORRENT_KEEP_SEEDING", True),
             thumbnails_enabled=_read_bool("THUMBNAILS_ENABLED", True),
             log_level=log_level,
             log_access=log_level == "DEBUG",

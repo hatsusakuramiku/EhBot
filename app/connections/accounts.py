@@ -496,6 +496,9 @@ class AccountRegistry:
                 if row["stop_operation_id"] is not None:
                     raise AccountError("ACCOUNT_STOPPING", "账号旧执行尚未确认停止")
                 if row["verified_credential_revision"] != row["credential_revision"]:
+                    if row["kind"] == "TG_USER" and "session" not in json.loads(
+                            row["configured_fields_json"]):
+                        raise AccountError("ACCOUNT_LOGIN_REQUIRED", "请先完成 TG 用户账号登录")
                     raise AccountError("ACCOUNT_NOT_VERIFIED", "请先验证当前凭据版本")
                 if exclusive_kind and connection.execute(
                     "SELECT 1 FROM external_accounts WHERE kind = ? AND enabled = 1 AND deleted_at IS NULL AND account_id <> ?",

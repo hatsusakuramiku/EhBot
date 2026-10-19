@@ -55,6 +55,14 @@
             <input class="ui-input" id="qb-category" name="category"
                    value="{{ preference_value('torrent', 'category', torrent.category) }}" placeholder="ehbot">
           </div>
+          <div class="ui-field">
+            <label for="qb-concurrency">种子并发数</label>
+            <input class="ui-input" id="qb-concurrency" name="concurrency" type="number"
+                   min="{{ torrent.concurrency_bounds.minimum }}"
+                   max="{{ torrent.concurrency_bounds.maximum }}"
+                   value="{{ preference_value('torrent', 'concurrency', torrent.concurrency) }}">
+            <small>同时推送给 qB 的种子任务数 {{ torrent.concurrency_bounds.minimum }}–{{ torrent.concurrency_bounds.maximum }}；单个无种子的任务只占一个槽。</small>
+          </div>
         </div>
         <div class="ui-field">
           <label for="qb-save">保存目录（客户端视角）</label>
@@ -68,11 +76,6 @@
                  value="{{ preference_value('torrent', 'local_save_path', torrent.local_save_path) }}" placeholder="/downloads/ehbot">
           <small>EhBot 从这里读取完成的文件。客户端在其他容器或 NAS 时两边路径不同；保存前会校验可读。</small>
         </div>
-        <label class="ui-checkline">
-          <input class="ui-checkbox" name="keep_seeding" type="checkbox"
-                 {% if preference_value('torrent', 'keep_seeding', torrent.keep_seeding, check=true) %}checked{% endif %}>
-          <span>完成后继续做种（收货用硬链接，不动原文件）</span>
-        </label>
         <label class="ui-checkline">
           <input class="ui-checkbox" name="auto_pack" type="checkbox"
                  {% if preference_value('torrent', 'auto_pack', torrent.auto_pack, check=true) %}checked{% endif %}>

@@ -193,6 +193,20 @@ class QBittorrentClient:
             )
         return self._check_add_body(response)
 
+    async def force_start(self, digest: str) -> None:
+        """Start one hash outside qBittorrent's active-download queue."""
+        await self.login()
+        response = await self._request(
+            "POST",
+            "/torrents/setForceStart",
+            data={"hashes": digest, "value": "true"},
+        )
+        if not response.is_success:
+            raise TorrentError(
+                "TORRENT_QUEUE_CONTROL_FAILED",
+                f"qBittorrent 无法强制开始种子，HTTP {response.status_code}",
+            )
+
     @staticmethod
     def _check_add_body(response: httpx.Response) -> bool:
         """Confirm the client really took the torrent, and say whether it is new.
@@ -279,19 +293,5 @@ class QBittorrentClient:
             size=int(row.get("size") or 0),
             tags=tuple(tag.strip() for tag in str(row.get("tags") or "").split(",") if tag.strip()),
         )
-
-    async def delete(self, digest: str, *, delete_files: bool) -> None:
-        await self.login()
-        response = await self._request(
-            "POST",
-            "/torrents/delete",
-            data={
-                "hashes": digest,
-                "deleteFiles": "true" if delete_files else "false",
-            },
-        )
-        if not response.is_success:
-            raise TorrentError("TORRENT_STOP_REJECTED", "qBittorrent 未受理停止请求")
-
 
 __all__ = ["API_PREFIX", "QBittorrentClient"]

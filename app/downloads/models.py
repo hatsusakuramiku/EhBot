@@ -427,19 +427,6 @@ class DownloadJobSummary:
             return 0
 
     @property
-    def is_seeding(self) -> bool:
-        """A finished torrent whose payload the client is still sharing.
-
-        Only meaningful once the job is COMPLETED: before that the client is
-        still fetching, and `is_waiting_for_peers` is the state to read.
-        """
-        return (
-            self.state == DownloadState.COMPLETED.value
-            and self.provider == PROVIDER_EH_TORRENT
-            and bool(self.details.get("seeding"))
-        )
-
-    @property
     def was_already_in_client(self) -> bool:
         """The push found this infohash already registered in qBittorrent.
 
@@ -550,9 +537,8 @@ class DownloadJobSummary:
             CONVERSION_STATE_PENDING,
         }:
             return QUEUE_GROUP_WAITING
-        # DOWNLOADING, WAITING_TORRENT with a live peer, CONVERSION_RUNNING and
-        # a COMPLETED torrent still seeding: in all four something is moving,
-        # whether this process is doing it or the torrent client is.
+        # DOWNLOADING, WAITING_TORRENT with a live peer and CONVERSION_RUNNING:
+        # in all three something this process coordinates is moving.
         return QUEUE_GROUP_ACTIVE
 
 

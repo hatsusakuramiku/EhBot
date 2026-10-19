@@ -5,6 +5,28 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+TORRENT_CONCURRENCY_SETTING_KEY = "torrent_concurrency"
+DEFAULT_TORRENT_CONCURRENCY = 3
+MIN_TORRENT_CONCURRENCY = 1
+MAX_TORRENT_CONCURRENCY = 16
+
+
+def parse_torrent_concurrency(raw: object) -> int:
+    """Read a stored limit, falling back to the safe default.
+
+    Writes are strict and refuse out-of-range values; reads are tolerant so a
+    hand-edited or historical value cannot take the queue down. A missing row
+    therefore means "three concurrent EH torrents", not "the old hard-coded 1".
+    """
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_TORRENT_CONCURRENCY
+    if not MIN_TORRENT_CONCURRENCY <= value <= MAX_TORRENT_CONCURRENCY:
+        return DEFAULT_TORRENT_CONCURRENCY
+    return value
+
+
 class TorrentError(ValueError):
     """A failure the download queue can record verbatim.
 
@@ -34,11 +56,13 @@ class TorrentClientConfig:
     category: str = "ehbot"
     save_path: str = ""
     local_save_path: str = ""
-    keep_seeding: bool = True
     #: Publish the finished payload to the library without an operator pressing
     #: anything. Off by default: packing is the step that makes a book public,
     #: so it stays a decision rather than a side effect of the download.
     auto_pack: bool = False
+    #: Maximum EH torrents EhBot lets occupy the remote transfer slots at once.
+    #: A parked, seederless torrent consumes one slot rather than all of them.
+    concurrency: int = DEFAULT_TORRENT_CONCURRENCY
 
     @property
     def is_configured(self) -> bool:
@@ -108,8 +132,13 @@ class TorrentDelivery:
 
 
 __all__ = [
+    "DEFAULT_TORRENT_CONCURRENCY",
+    "MAX_TORRENT_CONCURRENCY",
+    "MIN_TORRENT_CONCURRENCY",
+    "TORRENT_CONCURRENCY_SETTING_KEY",
     "TorrentClientConfig",
     "TorrentDelivery",
     "TorrentError",
     "TorrentStatus",
+    "parse_torrent_concurrency",
 ]

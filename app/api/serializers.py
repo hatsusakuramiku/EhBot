@@ -24,7 +24,6 @@ from app.api.status import (
     candidate_flag_hint,
     candidate_flag_views,
     downloaded_pack_view,
-    NOTE_SEEDING,
     actor_view,
     attention_view,
     connection_view,
@@ -32,7 +31,6 @@ from app.api.status import (
     provider_label,
     queue_group_view,
     review_action_view,
-    row_note_view,
     rule_action_view,
     status_view,
     toggle_view,
@@ -340,27 +338,9 @@ def _torrent_detail(job: Any) -> str | None:
             parts.append(f"↓{_kib(job.download_speed)}")
         if job.eta_seconds is not None:
             parts.append(f"剩 {job.eta_seconds // 60} 分")
-    elif job.is_seeding:
-        parts.append(f"↑{_kib(job.upload_speed)}")
     if not parts:
         return None
     return " · ".join(parts)
-
-
-def _note_payload(job: Any) -> dict[str, Any] | None:
-    """The row's extra badge, or ``None`` when its state says everything.
-
-    Only seeding qualifies today. It is resolved here rather than in the
-    template because a template that writes「正在做种」itself is a state label
-    outside `app.api.status`, which is how the old page ended up saying
-    「下载完成，正在做种」in one place and nothing at all in another.
-    """
-    if not job.is_seeding:
-        return None
-    if job.pending_operation == "stop-seeding":
-        return row_note_view("SEEDING_STOPPING").to_payload()
-    view = row_note_view(NOTE_SEEDING)
-    return view.to_payload() if view is not None else None
 
 
 def job_summary(job: Any) -> dict[str, Any]:
@@ -398,9 +378,9 @@ def job_summary(job: Any) -> dict[str, Any]:
         # free to disagree with the count in the group heading.
         "group": job.queue_group,
         "attention": _attention_payload(job.attention_reason),
-        # What the row is doing beyond its lifecycle state -- today only「正在
-        # 做种」, which `COMPLETED` alone would hide.
-        "note": _note_payload(job),
+        # Reserved for a badge that explains something the lifecycle state
+        # cannot; no row note exists now that seeding is outside the job.
+        "note": None,
         "priority": job.priority,
         "artifact_path": job.artifact_path,
         "artifact_size": job.artifact_size,
@@ -413,11 +393,9 @@ def job_summary(job: Any) -> dict[str, Any]:
             "pause": job.is_pausable,
             "resume": job.state == "PAUSED",
             "cancel": job.is_cancellable,
-            "stop_seeding": job.is_seeding and job.pending_operation != "stop-seeding",
         },
         "torrent": {
             "waiting_for_peers": job.is_waiting_for_peers,
-            "seeding": job.is_seeding,
             "already_in_client": job.was_already_in_client,
             "upload_speed": job.upload_speed,
             "download_speed": job.download_speed,

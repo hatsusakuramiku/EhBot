@@ -17,7 +17,8 @@ careless field would leak one.
 A section is assembled defensively. The connection manager only exists after
 lifespan startup and the torrent service is optional by configuration, so a
 missing piece degrades its own section rather than failing the request: an
-operator who has not configured seeding still needs to reach the archive tab.
+operator who has not configured qBittorrent still needs to reach the archive
+tab.
 """
 
 from __future__ import annotations

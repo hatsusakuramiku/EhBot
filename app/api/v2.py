@@ -17,7 +17,7 @@ from app.review.application import enqueue_work, remove_work
 
 
 router = APIRouter(prefix='/api/v2', tags=['api-v2'])
-TASK_ACTIONS = ('cancel', 'retry', 'pause', 'resume', 'switch-source', 'stop-seeding')
+TASK_ACTIONS = ('cancel', 'retry', 'pause', 'resume', 'switch-source')
 
 
 async def _payload(request):
@@ -84,7 +84,6 @@ def _task_view(task):
         'retry': policy_state in {'FAILED', 'CANCELLED', 'PAUSED'} and summary.error_code not in PERMANENT_DOWNLOAD_ERRORS,
         'cancel': state not in {'COMPLETED', 'CONVERSION_COMPLETED', 'CANCELLED', 'REMOVED', 'STOPPING'} or
                   any(row['action'] == 'replace-account' for row in blocking),
-        'stop_seeding': summary.is_seeding and not blocking,
         'switch_source': task['kind'] == 'DOWNLOAD' and state not in {'COMPLETED', 'CANCELLED', 'REMOVED', 'STOPPING'} and not blocking,
         'priority': state not in {'COMPLETED', 'CONVERSION_COMPLETED', 'FAILED', 'CONVERSION_FAILED', 'CANCELLED', 'STOPPING', 'REMOVED'}}
     result['attempts'] = [{key: row[key] for key in ('attempt_id', 'generation', 'attempt_no', 'kind', 'provider',

@@ -23,6 +23,7 @@ TORRENT_CLIENT_FIELDS: tuple[str, ...] = (
     "category",
     "save_path",
     "local_save_path",
+    "concurrency",
 )
 
 
@@ -35,7 +36,7 @@ def torrent_submission(values: Mapping[str, Any]) -> dict[str, Any]:
     payload: dict[str, Any] = {
         key: str(values[key] or '') for key in TORRENT_CLIENT_FIELDS if key in values
     }
-    for key in ("keep_seeding", "auto_pack"):
+    for key in ("auto_pack",):
         if key in values:
             payload[key] = checkbox(values[key])
     return payload

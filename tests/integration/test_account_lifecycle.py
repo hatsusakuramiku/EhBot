@@ -84,6 +84,19 @@ async def test_enable_requires_verification_of_current_version_and_unique_identi
 
 
 @pytest.mark.asyncio
+async def test_enabling_a_tg_user_without_a_saved_session_names_the_login_step(registry):
+    account = await registry.create("TG_USER", "User", {
+        "api_id": "1234567", "api_hash": "a" * 32, "phone": "+8613800138000",
+    })
+
+    with pytest.raises(AccountError) as refused:
+        await registry.enable(account["account_id"], expected_revision=account["revision"])
+
+    assert refused.value.code == "ACCOUNT_LOGIN_REQUIRED"
+    assert "登录" in refused.value.public_message
+
+
+@pytest.mark.asyncio
 async def test_pending_edit_preserves_old_secrets_until_runtime_stops_and_blocks_bypasses(registry):
     account, context = await active_account(registry)
     lifecycle = AccountLifecycle(registry)
@@ -231,38 +244,26 @@ async def test_edit_waits_for_real_bound_transfer_cleanup_and_revokes_late_write
 
 
 @pytest.mark.asyncio
-async def test_unconfirmed_remote_dependency_survives_restart_before_new_version(registry, tmp_path):
+async def test_account_edit_does_not_wait_for_a_remote_torrent(registry, tmp_path):
     account, context = await active_account(registry)
     lifecycle = AccountLifecycle(registry)
-    reachable = False
-    async def remote_stop(operation):
-        if not reachable:
-            raise OSError("controlled outage")
-    downloads = DownloadService(registry._database, tmp_path, torrent_stop=remote_stop)
+    downloads = DownloadService(registry._database, tmp_path)
     job_id = pending(registry._database, "EH_TORRENT")
     job = downloads._claim_pending_job_sync()
     await lifecycle.bind_execution(context, Execution(registry._database.path, job["task_id"], job["attempt_id"], job["generation"]))
     downloads._park_job_sync(job_id, {"hash": "a" * 40})
     receipt = await lifecycle.request_stop(account["account_id"], "edit", expected_revision=account["revision"],
                                            idempotency_key="remote-edit", fields={"igneous": "next-test-value"})
-    assert await lifecycle.process_operations(stop_runtime=stop_runtime, process_queue_operations=downloads.process_operations) == 0
-    assert (await registry.context(account["account_id"])).credential_revision == 1
-    reachable = True
-    restarted = AccountLifecycle(registry)
-    assert await restarted.process_operations(stop_runtime=stop_runtime, process_queue_operations=downloads.process_operations) == 1
+    assert await lifecycle.process_operations(stop_runtime=stop_runtime, process_queue_operations=downloads.process_operations) == 1
     assert (await registry.context(account["account_id"])).credential_revision == 2
-    assert (await restarted.get_operation(receipt["operation_id"]))["status"] == "COMPLETED"
+    assert (await lifecycle.get_operation(receipt["operation_id"]))["status"] == "COMPLETED"
 
 
 @pytest.mark.asyncio
-async def test_removed_business_rows_still_block_account_delete_until_remote_stop(registry, tmp_path):
+async def test_removed_business_rows_release_account_after_local_cleanup(registry, tmp_path):
     account, context = await active_account(registry)
     lifecycle = AccountLifecycle(registry)
-    reachable = False
-    async def remote_stop(operation):
-        if not reachable:
-            raise OSError("controlled outage")
-    downloads = DownloadService(registry._database, tmp_path, torrent_stop=remote_stop)
+    downloads = DownloadService(registry._database, tmp_path)
     job_id = pending(registry._database, "EH_TORRENT")
     job = downloads._claim_pending_job_sync()
     await lifecycle.bind_execution(context, Execution(registry._database.path, job["task_id"], job["attempt_id"], job["generation"]))
@@ -272,9 +273,6 @@ async def test_removed_business_rows_still_block_account_delete_until_remote_sto
     with registry._database.connection() as c:
         assert c.execute("SELECT COUNT(*) FROM download_jobs").fetchone()[0] == 0
     receipt = await lifecycle.request_stop(account["account_id"], "delete", expected_revision=account["revision"], idempotency_key="removed-delete")
-    assert await lifecycle.process_operations(stop_runtime=stop_runtime, process_queue_operations=downloads.process_operations) == 0
-    assert (await registry.get(account["account_id"]))["stop_operation_id"] == receipt["operation_id"]
-    reachable = True
     assert await lifecycle.process_operations(stop_runtime=stop_runtime, process_queue_operations=downloads.process_operations) == 1
     assert await registry.list_accounts() == []
 
@@ -359,27 +357,21 @@ async def test_cancelling_operation_processor_never_confirms_a_runtime_stop(regi
 
 
 @pytest.mark.asyncio
-async def test_completed_owned_seeding_is_a_stop_dependency_without_erasing_completion(registry, tmp_path):
+async def test_completed_torrent_is_not_an_account_stop_dependency(registry, tmp_path):
     account, context = await active_account(registry)
     lifecycle = AccountLifecycle(registry)
-    reachable = False
-    async def remote_stop(operation):
-        assert operation["action"] == "stop-seeding"
-        if not reachable:
-            raise OSError("controlled outage")
-    downloads = DownloadService(registry._database, tmp_path, torrent_stop=remote_stop)
+    downloads = DownloadService(registry._database, tmp_path)
     job_id = pending(registry._database, "EH_TORRENT")
     job = downloads._claim_pending_job_sync()
     await lifecycle.bind_execution(context, Execution(registry._database.path, job["task_id"], job["attempt_id"], job["generation"]))
-    downloads._park_job_sync(job_id, {"hash": "c" * 40, "seeding": True})
+    downloads._park_job_sync(job_id, {"hash": "c" * 40})
     downloads._mark_job_completed_sync(job_id)
     await lifecycle.request_stop(account["account_id"], "disable", expected_revision=account["revision"], idempotency_key="seeding-disable")
-    assert await lifecycle.process_operations(stop_runtime=stop_runtime, process_queue_operations=downloads.process_operations) == 0
-    reachable = True
     assert await lifecycle.process_operations(stop_runtime=stop_runtime, process_queue_operations=downloads.process_operations) == 1
     with registry._database.connection() as c:
         state, details = c.execute("SELECT state, details_json FROM download_jobs WHERE id = ?", (job_id,)).fetchone()
-    assert state == "COMPLETED" and json.loads(details)["seeding"] is False
+        assert c.execute("SELECT count(*) FROM queue_operations").fetchone()[0] == 0
+    assert state == "COMPLETED" and "seeding" not in json.loads(details)
 
 
 @pytest.mark.asyncio

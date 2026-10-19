@@ -22,7 +22,7 @@ import httpx
 
 from app.db.database import Database
 from app.downloads.execution import attempt_path, current_execution, execution_scope, failure_transaction, run_sync
-from app.downloads.queue import QueueControl, STALE_EXECUTION_ERRORS, task_snapshot
+from app.downloads.queue import STALE_EXECUTION_ERRORS, task_snapshot
 from app.downloads.budgets import remote_available
 from app.torrent.client import QBittorrentClient
 from app.torrent.delivery import resolve_content_path, take_delivery
@@ -193,52 +193,92 @@ class TorrentService:
         return details
 
     async def _push_owned(self, config, digest, *, magnet_url=None, payload=None) -> bool:
-        """Persist a tagged intention before sending a remotely visible push."""
+        """Attach the infohash without taking ownership of the remote seed.
+
+        qBittorrent remains responsible for the torrent after the push. An
+        infohash that is already present is therefore reusable: EhBot checks
+        that the configured path is readable and otherwise only observes it.
+        """
         client = self._client(config)
         execution = current_execution.get()
         if execution is None:
+            present = await client.status(digest)
+            if present is not None:
+                self._require_existing_content_path(config, present)
+                return True
             if magnet_url is not None:
-                return await client.add_magnet(magnet_url)
-            return await client.add_torrent(payload, digest)
+                already_present = await client.add_magnet(magnet_url)
+            else:
+                already_present = await client.add_torrent(payload, digest)
+            if not already_present:
+                await self._force_start_new(client, digest)
+            return already_present
         present = await client.status(digest)
         tag = f"ehbot-{execution.attempt_id}"
         with self._database.connection() as connection:
             execution.check(connection)
-        await run_sync(self._save_resource_sync, execution, config.base_url, digest, tag,
-                       "SHARED" if present is not None else "UNKNOWN", "INTENDED")
         if present is not None:
-            already_present = True
-        else:
-            request = asyncio.create_task(
-                client.add_magnet(magnet_url, ownership_tag=tag) if magnet_url is not None
-                else client.add_torrent(payload, digest, ownership_tag=tag)
-            )
-            cancelled = False
-            try:
-                while not request.done():
-                    try:
-                        await asyncio.shield(request)
-                    except asyncio.CancelledError:
-                        cancelled = True
-                already_present = request.result()
-            except TorrentError as exc:
-                if exc.code in {"TORRENT_FILE_INVALID", "TORRENT_PUSH_REJECTED"}:
-                    await run_sync(self._save_resource_sync, execution, config.base_url, digest, tag,
-                                   "UNKNOWN", "STOP_CONFIRMED")
-                raise
-        if already_present:
+            # The existing entry still consumes one remote transfer slot until
+            # this attempt finishes or is cancelled.
             await run_sync(self._save_resource_sync, execution, config.base_url, digest, tag,
-                           "SHARED", "STOP_CONFIRMED")
-            raise TorrentError("TORRENT_RESOURCE_SHARED", "远端已有该种子且本项目不能独占停止，已拒绝附着为受管下载")
-        else:
-            registered = await client.status(digest)
-            confirmed = registered is not None and tag in registered.tags
-            ownership, resource_status = ("OWNED", "REGISTERED") if confirmed else ("UNKNOWN", "INTENDED")
+                           "UNKNOWN", "INTENDED")
+            self._require_existing_content_path(config, present)
+            await run_sync(self._save_resource_sync, execution, config.base_url, digest, tag,
+                           "UNKNOWN", "REGISTERED")
+            return True
+
         await run_sync(self._save_resource_sync, execution, config.base_url, digest, tag,
-                       ownership, resource_status)
-        if present is None and cancelled:
-            raise asyncio.CancelledError
+                       "UNKNOWN", "INTENDED")
+        already_present = await (
+            client.add_magnet(magnet_url, ownership_tag=tag) if magnet_url is not None
+            else client.add_torrent(payload, digest, ownership_tag=tag)
+        )
+        if already_present:
+            registered = await client.status(digest)
+            if registered is not None:
+                self._require_existing_content_path(config, registered)
+        else:
+            await self._force_start_new(client, digest)
+        await run_sync(self._save_resource_sync, execution, config.base_url, digest, tag,
+                       "UNKNOWN", "REGISTERED")
         return already_present
+
+    @staticmethod
+    async def _force_start_new(
+        client: QBittorrentClient, digest: str
+    ) -> None:
+        """Keep a new EhBot hash from waiting behind a stalled download.
+
+        Force-starting is scoped to the hash EhBot just added; it does not
+        change the client's global queue limits or touch seeds owned by other
+        applications. A client that refuses the call still has the torrent, so
+        the push itself remains successful and the poller can observe it.
+        """
+        try:
+            await client.force_start(digest)
+        except TorrentError as exc:
+            logging.getLogger(__name__).warning(
+                "torrent_force_start_failed hash=%s: %s",
+                digest,
+                exc.public_message,
+                extra={"error_code": exc.code},
+            )
+
+    @staticmethod
+    def _require_existing_content_path(config: TorrentClientConfig, status: TorrentStatus) -> None:
+        """Fail early when an attached seed cannot be read through our mount."""
+        try:
+            path = resolve_content_path(status.content_path, config.save_path, config.local_save_path)
+        except TorrentError as exc:
+            raise TorrentError(
+                "TORRENT_EXISTING_PATH_UNMAPPED",
+                "远端已有该种子，但客户端没有报告可映射的内容路径",
+            ) from exc
+        if not path.exists():
+            raise TorrentError(
+                "TORRENT_EXISTING_PATH_UNMAPPED",
+                f"远端已有该种子，但内容路径无法映射到 EhBot 可读目录: {path}",
+            )
 
     def _save_resource_sync(self, execution, instance_url, digest, tag, ownership, status) -> None:
         # Resource bookkeeping must survive revocation while a push is in flight.
@@ -263,70 +303,6 @@ class TorrentService:
                 )
         finally:
             current_execution.reset(token)
-
-    async def stop_for_operation(self, operation: dict) -> None:
-        """Find interrupted pushes and confirm only resources this service owns."""
-        task = self._active_attempts.get(operation["task_id"])
-        if task is not None and task is not asyncio.current_task():
-            if not task.done():
-                task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        resources = await run_sync(self._resources_sync, operation["legacy_job_id"], operation["task_id"])
-        details = json.loads(operation["resource_json"] or "{}")
-        if not resources and not details.get("hash"):
-            return
-        config = await self._config()
-        client = self._client(config)
-        if not resources:
-            if details.get("hash"):
-                if await client.status(details["hash"]) is not None:
-                    raise TorrentError("REMOTE_OWNERSHIP_UNKNOWN", "旧种子的资源归属不明，停止尚未确认")
-            return
-        for resource in resources:
-            if resource["instance_url"] != config.base_url:
-                raise TorrentError("REMOTE_INSTANCE_CHANGED", "远端实例已改变，必须恢复原连接才能确认停止")
-            if resource["ownership"] != "SHARED":
-                status = await client.status(resource["digest"])
-                if status is None and resource["status"] == "INTENDED":
-                    raise TorrentError("REMOTE_PUSH_UNCONFIRMED", "推送结果未知，不能仅凭暂时查不到种子确认停止")
-                if status is not None:
-                    if resource["ownership_tag"] not in status.tags:
-                        raise TorrentError("REMOTE_OWNERSHIP_UNKNOWN", "远端资源归属无法核实，停止尚未确认")
-                    await client.delete(resource["digest"], delete_files=False)
-                    if await client.status(resource["digest"]) is not None:
-                        raise TorrentError("REMOTE_STOP_NOT_CONFIRMED", "远端仍持有该任务，等待停止确认")
-            await run_sync(self._confirm_resource_sync, resource["resource_id"])
-
-    def _resources_sync(self, job_id: int, task_id: str | None = None) -> list[dict]:
-        with self._database.connection() as connection:
-            connection.row_factory = sqlite3.Row
-            return [dict(row) for row in connection.execute(
-                "SELECT * FROM queue_remote_resources WHERE legacy_job_id = ? AND status <> 'STOP_CONFIRMED' "
-                "AND (? IS NULL OR task_id = ?)",
-                (job_id, task_id, task_id),
-            )]
-
-    def _confirm_resource_sync(self, resource_id: str) -> None:
-        with self._database.connection() as connection:
-            connection.execute("UPDATE queue_remote_resources SET status = 'STOP_CONFIRMED', "
-                               "updated_at = CURRENT_TIMESTAMP WHERE resource_id = ?", (resource_id,))
-
-    async def abandon(self, job_id: int) -> None:
-        """Legacy adapter to the same ownership check and confirmed stop path."""
-        details = await run_sync(self._job_details_sync, job_id)
-        with self._database.connection() as connection:
-            snapshot = task_snapshot(connection, job_id)
-        await self.stop_for_operation({"legacy_job_id": job_id, "task_id": snapshot["task_id"],
-                                       "resource_json": json.dumps(details)})
-
-    async def _cleanup_completed_resource(self, job_id: int, details: dict) -> None:
-        try:
-            await self.abandon(job_id)
-        except TorrentError as exc:
-            logging.getLogger(__name__).warning("torrent_cleanup_unconfirmed job=%d code=%s", job_id, exc.code)
-            return
-        details["seeding"] = False
-        await run_sync(self._update_details_sync, job_id, details)
 
     async def start(self) -> None:
         if self._poller_task is not None:
@@ -468,6 +444,11 @@ class TorrentService:
                 f"qBittorrent \u91cc\u5df2\u65e0\u8be5\u79cd\u5b50 "
                 f"{digest[:8]}\u2026",
             )
+        if status.hash.lower() != digest.lower():
+            raise TorrentError(
+                "TORRENT_REMOTE_IDENTITY_CHANGED",
+                f"qBittorrent 返回的 infohash 与任务不一致: {status.hash[:8]}\u2026",
+            )
         if status.is_failed:
             raise TorrentError(
                 "TORRENT_PUSH_REJECTED",
@@ -502,9 +483,7 @@ class TorrentService:
         merged["archive_bytes"] = delivery.size_bytes
         merged["packed_directory"] = delivery.was_directory
         merged["completed_at"] = time.time()
-        # Recorded before the removal attempt so the finished job states what
-        # was meant to happen to the seed even if the removal itself fails.
-        merged["seeding"] = True
+        merged.pop("seeding", None)
         await run_sync(
             self._complete_sync,
             job["job_id"],
@@ -512,8 +491,6 @@ class TorrentService:
             delivery,
             merged,
         )
-        if not config.keep_seeding:
-            await self._cleanup_completed_resource(job["job_id"], merged)
         logging.getLogger(__name__).info(
             "torrent_download_completed candidate=%d bytes=%d",
             job["candidate_id"],
@@ -522,21 +499,21 @@ class TorrentService:
         await self._queue_pack(job["candidate_id"])
 
     def _observe_resource_sync(self, job_id: int, status: TorrentStatus, instance_url: str) -> None:
-        """Confirm this attempt's remote identity before progress or delivery."""
+        """Validate the recorded instance, but never require an ownership tag."""
         execution = current_execution.get()
         with self._database.connection() as connection:
             resource = connection.execute(
-                "SELECT instance_url, ownership_tag FROM queue_remote_resources "
+                "SELECT instance_url FROM queue_remote_resources "
                 "WHERE legacy_job_id = ? AND task_id = ? AND attempt_id = ? "
-                "AND digest = ? AND ownership <> 'SHARED' AND status <> 'STOP_CONFIRMED'",
+                "AND digest = ?",
                 (job_id, execution.task_id, execution.attempt_id, status.hash),
             ).fetchone()
-            if resource is None or resource[1] not in status.tags:
-                raise TorrentError("REMOTE_OWNERSHIP_UNKNOWN", "远端资源归属无法核实，不能提交进度或产物")
+            if resource is None:
+                return
             if resource[0] != instance_url:
                 raise TorrentError("REMOTE_INSTANCE_CHANGED", "远端实例已改变，不能提交进度或产物")
             connection.execute(
-                "UPDATE queue_remote_resources SET ownership = 'OWNED', status = 'REGISTERED', "
+                "UPDATE queue_remote_resources SET ownership = 'UNKNOWN', status = 'REGISTERED', "
                 "updated_at = CURRENT_TIMESTAMP WHERE resource_id = ?",
                 (execution.attempt_id,),
             )
@@ -665,20 +642,6 @@ class TorrentService:
             )
         return int(row[0]), str(row[1]), str(row[3])
 
-    def _job_details_sync(self, job_id: int) -> dict:
-        with self._database.connection() as connection:
-            row = connection.execute(
-                "SELECT details_json FROM download_jobs WHERE id = ?",
-                (job_id,),
-            ).fetchone()
-        if row is None:
-            return {}
-        try:
-            details = json.loads(str(row[0] or "{}"))
-        except ValueError:
-            return {}
-        return details if isinstance(details, dict) else {}
-
     def _waiting_jobs_sync(self) -> tuple[dict, ...]:
         with self._database.connection() as connection:
             rows = connection.execute(
@@ -724,6 +687,7 @@ class TorrentService:
         job with no artifact would make the conversion queue pick up the
         previous download instead of this one.
         """
+        details.pop("seeding", None)
         destination = Path(delivery.archive_path)
         sha256 = hashlib.sha256()
         with destination.open("rb") as handle:
@@ -746,8 +710,11 @@ class TorrentService:
                     job_id,
                 ),
             )
-            connection.execute('UPDATE queue_remote_resources SET download_finished = 1 WHERE task_id = '
-                '(SELECT task_id FROM download_jobs WHERE id = ?)', (job_id,))
+            connection.execute(
+                "DELETE FROM queue_remote_resources WHERE task_id = "
+                "(SELECT task_id FROM download_jobs WHERE id = ?)",
+                (job_id,),
+            )
             connection.execute(
                 "INSERT INTO artifacts "
                 "(job_id, artifact_type, path, sha256, size_bytes) "
@@ -802,14 +769,11 @@ class TorrentService:
                 "WHERE id = ?)",
                 (message, job_id),
             )
-            if connection.execute(
-                "SELECT 1 FROM queue_remote_resources WHERE legacy_job_id = ? AND status <> 'STOP_CONFIRMED'",
+            connection.execute(
+                "DELETE FROM queue_remote_resources WHERE task_id = "
+                "(SELECT task_id FROM download_jobs WHERE id = ?)",
                 (job_id,),
-            ).fetchone() is not None:
-                current = task_snapshot(connection, job_id)
-                QueueControl._operation(connection, job_id, "cancel", current, {})
-                connection.execute("UPDATE download_jobs SET state = 'STOPPING', updated_at = CURRENT_TIMESTAMP "
-                                   "WHERE id = ?", (job_id,))
+            )
 
 
 __all__ = [

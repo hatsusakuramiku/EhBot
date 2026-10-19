@@ -675,7 +675,8 @@ class ArchivedWorkService:
         """Remove job records immediately; durable operations stop their producers.
 
         delete_files=False preserves existing files; True cleans the persisted
-        manifest only after all local and remote executions have stopped.
+        manifest only after all local executions have stopped. The external
+        torrent client owns its seeds and is never asked to stop.
         """
         return await self._remove(candidate_id, delete_files, operator_name, purge=False)
 
@@ -769,14 +770,8 @@ class ArchivedWorkService:
                         (json.dumps(params), previous[0]),
                     )
                 else:
-                    # A completed torrent may still seed. Even a legacy handle
-                    # must be reconciled instead of interpreting FAILED as stopped.
-                    remote = provider == "EH_TORRENT" and (
-                        details not in (None, "", "{}") or connection.execute(
-                            "SELECT 1 FROM queue_remote_resources WHERE task_id = ? "
-                            "AND status <> 'STOP_CONFIRMED'", (task_id,),
-                        ).fetchone() is not None
-                    )
+                    # Only local executions need a stop operation. The external
+                    # torrent client owns its seeds after delivery.
                     running = state in {"DOWNLOADING", "WAITING_TORRENT", "CONVERSION_RUNNING", "STOPPING"}
                     connection.execute(
                         "INSERT INTO queue_operations(operation_id, task_id, attempt_id, generation, "
@@ -784,7 +779,7 @@ class ArchivedWorkService:
                         "VALUES (?, ?, ?, ?, ?, ?, 'remove', ?, ?, ?)",
                         (uuid4().hex, task_id, attempt_id, generation, job_id, candidate_id,
                          json.dumps(params), details or "{}",
-                         "PENDING" if running or remote else "COMPLETED"),
+                         "PENDING" if running else "COMPLETED"),
                     )
             audit_id = None
             if jobs:
@@ -800,6 +795,11 @@ class ArchivedWorkService:
                                    (audit_id, removal_id))
             connection.execute(
                 "DELETE FROM artifacts WHERE job_id IN (SELECT id FROM download_jobs WHERE candidate_id = ?)",
+                (candidate_id,),
+            )
+            connection.execute(
+                "DELETE FROM queue_remote_resources WHERE task_id IN "
+                "(SELECT task_id FROM download_jobs WHERE candidate_id = ?)",
                 (candidate_id,),
             )
             connection.execute("DELETE FROM download_jobs WHERE candidate_id = ?", (candidate_id,))
@@ -924,7 +924,8 @@ class ArchivedWorkService:
         The provider projection keeps its integer id for compatibility. The
         queue core creates a fresh durable task when a terminal job restarts;
         each actual worker claim records its own attempt. Requeueing alone does
-        not count as a download attempt. Saved remote handles require cleanup.
+        not count as a download attempt. Saved torrent handles are released
+        locally; the external client keeps its seed.
 
         `retry_job` cannot serve this: it refuses a COMPLETED job on purpose,
         because inside the queue a completed download is done. Here the operator

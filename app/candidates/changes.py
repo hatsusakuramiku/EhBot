@@ -48,10 +48,7 @@ def defer_observation_change(connection, database, message: ParsedSourceMessage)
         if not merge_all and (provider not in {'TELEGRAM', 'TELEGRAM_USER'}
                               or sid not in (selected.get('observation_id'), selected.get('download_observation_id'))):
             continue
-        remote = connection.execute(
-            "SELECT 1 FROM queue_remote_resources WHERE task_id = ? AND status <> 'STOP_CONFIRMED'", (task_id,),
-        ).fetchone()
-        if state not in TERMINAL or remote is not None or connection.execute(
+        if state not in TERMINAL or connection.execute(
             "SELECT 1 FROM queue_operations WHERE task_id = ? AND status NOT IN ('COMPLETED', 'FAILED')", (task_id,),
         ).fetchone() is not None:
             task_ids.add(task_id)
@@ -154,7 +151,6 @@ def process_observation_changes(database) -> list[int]:
 def _task_needs_stop(connection, task_id):
     row = connection.execute('SELECT status FROM queue_tasks WHERE task_id = ?', (task_id,)).fetchone()
     return (row is not None and row[0] not in TERMINAL | {'REMOVED'} or connection.execute(
-        "SELECT 1 FROM queue_remote_resources WHERE task_id = ? AND status <> 'STOP_CONFIRMED' "
-        "UNION ALL SELECT 1 FROM queue_operations WHERE task_id = ? AND status NOT IN ('COMPLETED', 'FAILED') LIMIT 1",
-        (task_id, task_id),
+        "SELECT 1 FROM queue_operations WHERE task_id = ? AND status NOT IN ('COMPLETED', 'FAILED') LIMIT 1",
+        (task_id,),
     ).fetchone() is not None)

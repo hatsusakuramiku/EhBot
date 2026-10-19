@@ -1,4 +1,5 @@
 """Upgrade the actual 036 schema, preserving legacy files and pending intent."""
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -72,3 +73,29 @@ async def test_upgrade_pending_legacy_pack_waits_for_active_b(tmp_path):
         assert connection.execute("SELECT a.page_count FROM artifacts a WHERE a.artifact_type = 'CBZ'").fetchone() == (2,)
         assert connection.execute("SELECT p.pack_requested, p.status FROM queue_pack_intents p JOIN download_jobs j "
             "ON j.task_id = p.task_id WHERE j.id = 1").fetchone() == (1, 'QUEUED')
+
+
+@pytest.mark.parametrize('state', ('CANCELLED', 'STOPPING'))
+@pytest.mark.asyncio
+async def test_upgrade_assigns_artifact_identity_to_stopped_legacy_jobs(tmp_path, state):
+    db = schema036(tmp_path)
+    with db.connection() as connection:
+        connection.execute("INSERT INTO candidates(id, status) VALUES(1, 'APPROVED')")
+        connection.execute("INSERT INTO download_jobs(id, candidate_id, idempotency_key, provider, state) "
+            "VALUES(1, 1, 'old', 'TELEGRAM', 'COMPLETED')")
+        connection.execute("INSERT INTO artifacts(job_id, artifact_type, path) VALUES(1, 'ARCHIVE', 'old.zip')")
+        connection.execute("UPDATE download_jobs SET state = ? WHERE id = 1", (state,))
+
+    await db.initialize()
+
+    with db.connection() as connection:
+        artifact_id = connection.execute('SELECT artifact_id FROM artifacts WHERE id = 1').fetchone()[0]
+        assert artifact_id
+        assert connection.execute(
+            'SELECT artifact_id, projection_id, job_id FROM artifact_versions'
+        ).fetchall() == [(artifact_id, 1, 1)]
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'queue_artifact_update_guard'"
+        ).fetchone() == (1,)
+        with pytest.raises(sqlite3.IntegrityError, match='QUEUE_STALE_ARTIFACT'):
+            connection.execute("UPDATE artifacts SET path = 'stale.zip' WHERE id = 1")

@@ -5,11 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.downloads.execution import Execution
 from app.downloads.service import DownloadService
 from app.downloads.worker import WorkerSession
 from app.conversion.service import ConversionService
-from app.torrent.service import TorrentService
 from tests.integration.test_account_lifecycle import pending
 from tests.integration.test_artifact_pipeline import prepare
 
@@ -31,26 +29,49 @@ async def test_concurrent_claimers_share_one_local_slot(tmp_path, kind):
 
 
 @pytest.mark.asyncio
-async def test_unconfirmed_remote_holds_budget_and_other_source_can_run(tmp_path):
+async def test_torrent_budget_defaults_to_three_without_blocking_other_sources(tmp_path):
     db, _, _ = await prepare(tmp_path)
-    first = pending(db, 'EH_TORRENT', 2)
+    first, second, third, fourth = (
+        pending(db, 'EH_TORRENT', candidate_id) for candidate_id in (2, 3, 4, 5)
+    )
     downloads = DownloadService(db, tmp_path / 'work')
-    job = downloads._claim_pending_job_sync()
-    assert job['job_id'] == first
-    remote = TorrentService(db, tmp_path / 'work', config_provider=None, credentials_provider=None)
-    execution = Execution(db.path, job['task_id'], job['attempt_id'], job['generation'])
-    remote._save_resource_sync(execution, 'https://qb.invalid', 'a' * 40, 'fixture-tag', 'UNKNOWN', 'INTENDED')
-    with db.connection() as c:
-        c.execute("UPDATE download_jobs SET state = 'FAILED' WHERE id = ?", (first,))
-    second = pending(db, 'EH_TORRENT', 3)
-    third = pending(db, 'TELEGRAM', 4)
-    selected = downloads._claim_pending_job_sync()
-    assert selected['job_id'] == third
-    with db.connection() as c:
-        c.execute("UPDATE download_jobs SET state = 'CANCELLED' WHERE id = ?", (third,))
+    # Three parked/active EH jobs may coexist. The fourth waits, but adding a
+    # non-torrent source still advances because the remote bound is scoped to
+    # EH_TORRENT rather than the whole queue.
+    claimed = []
+    for _ in range(3):
+        job = downloads._claim_pending_job_sync()
+        claimed.append(job['job_id'])
+        with db.connection() as c:
+            c.execute("UPDATE download_jobs SET state = 'WAITING_TORRENT' WHERE id = ?", (job['job_id'],))
+    assert claimed == [first, second, third]
     assert downloads._claim_pending_job_sync() is None
-    remote._confirm_resource_sync(job['attempt_id'])
-    assert downloads._claim_pending_job_sync()['job_id'] == second
+    telegram = pending(db, 'TELEGRAM', 6)
+    assert downloads._claim_pending_job_sync()['job_id'] == telegram
+    with db.connection() as c:
+        c.execute("UPDATE download_jobs SET state = 'WAITING_TORRENT' WHERE id = ?", (telegram,))
+        c.execute("UPDATE download_jobs SET state = 'FAILED' WHERE id = ?", (third,))
+    assert downloads._claim_pending_job_sync()['job_id'] == fourth
+
+
+@pytest.mark.asyncio
+async def test_torrent_budget_reads_the_runtime_setting(tmp_path):
+    db, _, _ = await prepare(tmp_path)
+    downloads = DownloadService(db, tmp_path / 'work')
+    first, second, third = (pending(db, 'EH_TORRENT', candidate_id) for candidate_id in (2, 3, 4))
+    with db.connection() as c:
+        c.execute("INSERT INTO archive_settings(key, value) VALUES('torrent_concurrency', '2')")
+    claimed = []
+    for _ in range(2):
+        job = downloads._claim_pending_job_sync()
+        claimed.append(job['job_id'])
+        with db.connection() as c:
+            c.execute("UPDATE download_jobs SET state = 'WAITING_TORRENT' WHERE id = ?", (job['job_id'],))
+    assert claimed == [first, second]
+    assert downloads._claim_pending_job_sync() is None
+    with db.connection() as c:
+        c.execute("UPDATE archive_settings SET value = '3' WHERE key = 'torrent_concurrency'")
+    assert downloads._claim_pending_job_sync()['job_id'] == third
 
 
 @pytest.mark.asyncio
@@ -98,31 +119,25 @@ async def test_local_slot_retained_through_actual_stop_cleanup(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_exhausted_remote_recovery_still_confirms_stop_before_failure(tmp_path):
+async def test_exhausted_torrent_recovery_fails_locally(tmp_path):
     db, _, _ = await prepare(tmp_path)
     job_id = pending(db, 'EH_TORRENT', 2)
     session = WorkerSession(db)
     await session.start()
-    remote = TorrentService(db, tmp_path / 'work', config_provider=None, credentials_provider=None)
-    stopped = []
-    async def confirm(operation):
-        with db.connection() as c:
-            assert c.execute('SELECT state FROM download_jobs WHERE id = ?', (job_id,)).fetchone()[0] == 'STOPPING'
-        remote._confirm_resource_sync(operation['attempt_id'])
-        stopped.append(True)
-    downloads = DownloadService(db, tmp_path / 'work', torrent_stop=confirm)
+    downloads = DownloadService(db, tmp_path / 'work')
     try:
         job = downloads._claim_pending_job_sync()
-        execution = Execution(db.path, job['task_id'], job['attempt_id'], job['generation'])
-        remote._save_resource_sync(execution, 'https://qb.invalid', 'b' * 40, 'fixture-tag', 'UNKNOWN', 'INTENDED')
         with db.connection() as c:
+            c.execute("INSERT INTO queue_remote_resources(resource_id, task_id, attempt_id, legacy_job_id, "
+                      "instance_url, digest, ownership_tag, ownership, status) "
+                      "VALUES('stale', ?, ?, ?, 'https://qb.invalid', ?, 'fixture-tag', 'UNKNOWN', 'INTENDED')",
+                      (job['task_id'], job['attempt_id'], job_id, 'b' * 40))
             c.execute("UPDATE download_jobs SET recovery_count = 3, lease_expires_at = datetime('now', '-1 minute') WHERE id = ?", (job_id,))
         assert await downloads.reclaim_expired_leases() == 1
-        assert downloads._claim_pending_job_sync() is None and not stopped
-        assert await downloads.process_operations() == 1
+        assert downloads._queue_control.pending_operations() == []
         with db.connection() as c:
             assert c.execute('SELECT state, error_code, recovery_count FROM download_jobs WHERE id = ?', (job_id,)).fetchone() == (
                 'FAILED', 'WORKER_RECOVERY_EXHAUSTED', 4)
-        assert stopped == [True]
+            assert c.execute('SELECT count(*) FROM queue_remote_resources').fetchone()[0] == 0
     finally:
         await session.stop()

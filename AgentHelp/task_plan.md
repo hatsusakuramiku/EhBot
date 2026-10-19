@@ -340,7 +340,7 @@ The current implementation plan is the P0–P12 download-queue, multi-account an
 - qBittorrent settings live in `archive_settings` with the password in the existing vault; `save_torrent_client` verifies the EhBot-side save path is readable at save time.
 - The client adapter tolerates both WebAPI generations, because a real instance disagreed with the fakes on two points: login may answer `204` rather than `200 Ok.`, and `torrents/add` answers a JSON report on 2.11+ with `409 Conflict` for a hash the client already holds. A duplicate is not an error but is reported to the operator, since the pre-existing entry decides the save path and category.
 - The poller logs `torrent_poll_started` and a `torrent_progress` line per observation, so progress can be followed without opening the dashboard.
-- A `COMPLETED` torrent that is still seeding stays on the downloads dashboard with its upload speed, and `POST /downloads/{job_id}/stop-seeding` ends it without deleting files. Seeding is the one thing that outlives a finished job, so it is the one thing a finished job still shows.
+- Superseded by R100: the external qBittorrent client owns seeding. A delivered torrent leaves the active queue immediately; EhBot does not expose `stop-seeding` or `TORRENT_KEEP_SEEDING`, and it never deletes or pauses the remote seed.
 - The dashboard self-refreshes at the poll interval while anything is downloading or seeding, and not at all otherwise.
 - `torrent_auto_pack` (default **off**) hands a finished delivery straight to `ConversionService`. Enabling it requires `local_save_path` and requires that directory to be listable rather than merely present, because an unattended pack must not discover a permission problem hours later. A failed pack leaves the download `COMPLETED` and logs `TORRENT_AUTO_PACK_FAILED`.
 
@@ -554,3 +554,23 @@ The current implementation plan is the P0–P12 download-queue, multi-account an
 - [x] Run POSIX guardian and real toolchain acceptance on Linux/Docker; toolchain 15/15, offline fail-closed, 3/3 stages exit 0.
 - [x] Stage and review the P12 Windows checkpoint, then commit it for Linux handoff; keep the pre-existing models.py BOM delta unstaged.
 - [x] After Linux acceptance, update the final audit and create the final P12 acceptance commit; the checkpoint commit is not final acceptance.
+
+## R100 / external qBittorrent lifecycle (2026-10-17, implemented, committed locally)
+
+- [x] Remove `TORRENT_KEEP_SEEDING`, `stop-seeding`, seed notes and the completed-seeding branch from the active queue.
+- [x] Make cancel, stop, switch-source, retry and removal local-only; never delete, pause or require ownership confirmation for an external qB seed.
+- [x] Attach an existing readable infohash instead of rejecting it as shared; report `TORRENT_EXISTING_PATH_UNMAPPED` when the path cannot be mapped.
+- [x] Release EhBot's remote-resource handle when delivery, failure, cancellation or removal ends the local attempt; never poll a delivered seed for upload state.
+- [x] Add migration 040 to clear historical seeding flags, the obsolete settings key and EH_TORRENT resource rows; keep 027–039 frozen.
+- [x] Update `docs/USAGE.md`, `docs/REALTIME_API.md`, API-facing docs and the R100 proposal; keep README free of phase details. Keep the project version at `0.3.0rc14`; do not bump it.
+- [x] Targeted 16-file regression (257 collected), including historical `STOPPING` cancel/retry; compileall and diff-check pass; no full suite.
+- [x] Commit locally; do not push, release or deploy until the operator explicitly asks.
+
+## R101 / torrent concurrency (2026-10-18, implemented, committed locally)
+
+- [x] Replace the hard-coded single remote slot with `torrent_concurrency` (default 3, range 1–16), read inside the claim transaction.
+- [x] Keep one parked/stalled torrent from blocking later EH jobs; non-torrent providers continue to progress when the EH bound is full.
+- [x] Force-start only newly added EhBot hashes; never mutate qB global queue preferences or existing seeds.
+- [x] Add the settings-page field and migration 041 for the shared-command scope; keep the project version at `0.3.0rc14`.
+- [x] Targeted 331 distinct relevant cases passed across queue, torrent, settings and migration groups; no full suite.
+- [x] Commit locally; do not push, release or deploy until the operator explicitly asks.

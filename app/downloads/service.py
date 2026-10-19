@@ -60,8 +60,6 @@ class DownloadService:
         exhentai_download=None,
         telegraph_download=None,
         torrent_push=None,
-        torrent_abandon=None,
-        torrent_stop=None,
         stop_pack=None,
         cleanup_removals=None,
         account_scope=None,
@@ -91,12 +89,9 @@ class DownloadService:
         self._telegraph_download = telegraph_download
         self._exhentai_preflight = exhentai_preflight
         self._telegraph_preflight = telegraph_preflight
-        # Pushing hands the transfer to qBittorrent; abandoning takes it back
-        # out when the operator cancels or switches sources. Auto-pack hands a
-        # finished download to the conversion queue.
+        # Pushing hands the transfer to qBittorrent, which then owns the seed's
+        # lifecycle. Auto-pack hands a finished download to the conversion queue.
         self._torrent_push = torrent_push
-        self._torrent_abandon = torrent_abandon
-        self._torrent_stop = torrent_stop
         self._stop_pack = stop_pack
         self._cleanup_removals = cleanup_removals
         self._account_scope = account_scope
@@ -385,10 +380,6 @@ class DownloadService:
                 existing[1] in {DOWNLOAD_STATE_FAILED, DOWNLOAD_STATE_CANCELLED}
                 or (redownload and existing[1] == DOWNLOAD_STATE_COMPLETED)
             )
-            if revive and provider == PROVIDER_EH_TORRENT:
-                saved = connection.execute("SELECT details_json FROM download_jobs WHERE id = ?", (existing[0],)).fetchone()[0]
-                if saved not in (None, "", "{}"):
-                    raise DownloadError("REMOTE_RECONCILIATION_REQUIRED", "请通过重试操作核实旧远端任务结束后再入队")
             if existing is None:
                 job_id = connection.execute(
                     "INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state, details_json) "
@@ -481,17 +472,14 @@ class DownloadService:
     def _list_active_jobs_sync(self) -> tuple[DownloadJobSummary, ...]:
         states = tuple(sorted(OPEN_DOWNLOAD_STATES))
         placeholders = ",".join("?" for _ in states)
-        # A completed torrent whose payload is still being shared is included
-        # even though the job itself is done: the client is still using the
-        # operator's bandwidth and disk for it, so it stays visible until the
-        # seed is removed. Other providers have nothing left running.
+        # Delivery ends the job. A seed that the external client keeps sharing
+        # is the client's concern, not a row on EhBot's activity queue.
         return self._fetch_jobs(
             "WHERE state IN ("
             + placeholders
-            + ") OR (state = ? AND provider = ? "
-            "AND details_json LIKE '%\"seeding\":true%') "
+            + ") "
             "ORDER BY id DESC LIMIT 50",
-            states + (DOWNLOAD_STATE_COMPLETED, PROVIDER_EH_TORRENT),
+            states,
         )
 
     async def command(self, job_id: int, action: str, *, task_id: str,
@@ -532,10 +520,6 @@ class DownloadService:
 
     def _set_job_priority_sync(self, job_id: int, priority: int) -> int:
         return self._queue_control.internal_command(job_id, "priority", priority=priority)["priority"]
-
-    async def stop_seeding(self, job_id: int) -> str:
-        result = await run_sync(self._queue_control.internal_command, job_id, "stop-seeding")
-        return result["state"]
 
     async def switch_source(self, job_id: int, provider: str) -> int:
         with self._database.connection() as connection:
@@ -648,7 +632,8 @@ class DownloadService:
         Previous sessions are dead, while a current dispatch lease protects the
         gap before task startup. Standalone callers retain the expiry fallback.
         Candidate approval and immutable attempt history survive interruption;
-        unresolved remote pushes first enter the durable stop/restart barrier.
+        interrupted torrent attempts requeue locally while the external client
+        keeps its seed.
         """
         reclaimed = await run_sync(self._reclaim_expired_leases_sync)
         if reclaimed:
@@ -666,7 +651,7 @@ class DownloadService:
         with self._database.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
-                "SELECT id, candidate_id, provider, details_json FROM download_jobs "
+                "SELECT id, candidate_id FROM download_jobs "
                 "WHERE state = ? AND (? = 1 OR (lease_expires_at IS NOT NULL "
                 "AND lease_expires_at < datetime('now'))) "
                 "ORDER BY (id <= ?), id LIMIT 100",
@@ -676,7 +661,7 @@ class DownloadService:
             if rows:
                 self._reclaim_cursor = rows[-1][0]
             reclaimed = 0
-            for job_id, candidate_id, provider, details_json in rows:
+            for job_id, candidate_id in rows:
                 current = task_snapshot(connection, job_id)
                 session = getattr(self._database, 'worker_session', None)
                 if session is not None and not session.reclaimable(connection, job_id, current['attempt_id']):
@@ -685,20 +670,7 @@ class DownloadService:
                     "finished_at = CURRENT_TIMESTAMP WHERE attempt_id = ? AND finished_at IS NULL", (current['attempt_id'],))
                 reclaimed += 1
                 exhausted = record_interruption(connection, job_id)
-                if provider == PROVIDER_EH_TORRENT and (
-                    self._safe_details(details_json).get("hash") or connection.execute(
-                        "SELECT 1 FROM queue_remote_resources WHERE task_id = ? AND status <> 'STOP_CONFIRMED'",
-                        (current["task_id"],),
-                    ).fetchone() is not None
-                ):
-                    # A process may die after remote acceptance but before park.
-                    # Never push a second transfer while its saved intent is unresolved.
-                    self._queue_control._operation(connection, job_id, "restart", current, {'recovery_exhausted': exhausted})
-                    connection.execute(
-                        "UPDATE download_jobs SET state = 'STOPPING', lease_owner = NULL, lease_expires_at = NULL, "
-                        "updated_at = CURRENT_TIMESTAMP WHERE id = ?", (job_id,),
-                    )
-                    continue
+                connection.execute("DELETE FROM queue_remote_resources WHERE task_id = ?", (current["task_id"],))
                 connection.execute(
                     "UPDATE download_jobs SET state = ?, lease_owner = NULL, "
                     "lease_expires_at = NULL, retry_at = NULL, "
@@ -764,10 +736,6 @@ class DownloadService:
                         await self._stop_pack(operation["task_id"])
                     else:
                         await self.stop_attempt(operation["task_id"])
-                    if operation["provider"] == PROVIDER_EH_TORRENT:
-                        if self._torrent_stop is None:
-                            raise DownloadError("REMOTE_STOP_UNAVAILABLE", "远端停止服务尚未接通")
-                        await self._torrent_stop(operation)
                     await run_sync(self._queue_control.finish_operation, operation)
                 except asyncio.CancelledError:
                     raise
@@ -1526,16 +1494,15 @@ class DownloadService:
                 "WHERE id = ?)",
                 (candidate_status, message, job_id),
             )
-            # A failed push/poll may still own an external transfer. Preserve
-            # the FAILED attempt, but retain the active slot for its cleanup.
             current = task_snapshot(connection, job_id)
+            # The external client owns the seed. EhBot keeps no resource row
+            # that could block retry, cancellation or account replacement.
+            connection.execute("DELETE FROM queue_remote_resources WHERE task_id = ?", (current["task_id"],))
             row = connection.execute("SELECT provider, details_json FROM download_jobs WHERE id = ?", (job_id,)).fetchone()
             resolver = self._telegram_bot_source if row[0] == PROVIDER_TELEGRAM else self._telegram_user_source
             if (self._exhentai_source is not None and row[0] in {PROVIDER_EXHENTAI, PROVIDER_EH_TORRENT}
                     and self._safe_details(row[1]).get("account_pool") is not None
-                    and code in {"EXHENTAI_ARCHIVE_AUTH", "EH_GP_INSUFFICIENT", "EH_TORRENT_AUTH", "ACCOUNT_UNAVAILABLE", "ACCOUNT_NOT_FOUND"}
-                    and connection.execute("SELECT 1 FROM queue_remote_resources WHERE task_id = ? AND status <> 'STOP_CONFIRMED'",
-                                           (current["task_id"],)).fetchone() is None):
+                    and code in {"EXHENTAI_ARCHIVE_AUTH", "EH_GP_INSUFFICIENT", "EH_TORRENT_AUTH", "ACCOUNT_UNAVAILABLE", "ACCOUNT_NOT_FOUND"}):
                 self._queue_control.request_account_replacement(connection, job_id, current)
                 return
             if (resolver is not None and self._account_scope is not None
@@ -1544,16 +1511,6 @@ class DownloadService:
                          or (row[0] == PROVIDER_TELEGRAM and code.startswith("TELEGRAM_") and code not in PERMANENT_DOWNLOAD_ERRORS))):
                 self._queue_control.request_account_replacement(connection, job_id, current)
                 return
-            if connection.execute(
-                "SELECT 1 FROM queue_remote_resources WHERE task_id = ? AND status <> 'STOP_CONFIRMED' "
-                "UNION ALL SELECT 1 FROM download_jobs WHERE id = ? AND provider = 'EH_TORRENT' "
-                "AND json_extract(details_json, '$.hash') IS NOT NULL LIMIT 1",
-                (current["task_id"], job_id),
-            ).fetchone() is not None:
-                self._queue_control._operation(connection, job_id, "cancel", current, {})
-                connection.execute("UPDATE download_jobs SET state = 'STOPPING', updated_at = CURRENT_TIMESTAMP "
-                                   "WHERE id = ?", (job_id,))
-
     def _read_final_state_sync(
         self, job_id: int
     ) -> tuple[str, str | None, str | None]:

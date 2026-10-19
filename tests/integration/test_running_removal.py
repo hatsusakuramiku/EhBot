@@ -119,29 +119,28 @@ async def test_remove_default_keeps_existing_files_and_cancels_pending_source_sw
 
 
 @pytest.mark.asyncio
-async def test_remote_removal_keeps_reservation_and_files_until_delete_is_confirmed(database, tmp_path):
+async def test_torrent_removal_releases_locally_without_touching_the_remote_seed(database, tmp_path):
     remote = Remote()
     async with httpx.AsyncClient(transport=httpx.MockTransport(remote.request)) as client:
-        downloads, torrent, _ = services(database, tmp_path, remote, client)
+        downloads, _, _ = services(database, tmp_path, remote, client)
         removal = archived(database, tmp_path)
         downloads._cleanup_removals = removal.process_removals
         job_id = pending(database, "EH_TORRENT")
         assert await downloads._process_one() is True
         source = tmp_path / "remote.zip"
         attach(database, job_id, source)
-        remote.keep_after_delete = True
         result = await removal.purge_work(1, delete_files=True)
-        assert await downloads.process_operations() == 0 and source.exists()
+        assert result["cleanup_status"] == "PENDING" and source.exists()
+        assert await downloads.process_operations() == 1
+        assert not source.exists()
         with database.connection() as c:
-            assert c.execute("SELECT status FROM queue_removals").fetchone()[0] == "PENDING"
-            assert c.execute("SELECT error_code FROM queue_operations").fetchone()[0] == "REMOTE_STOP_NOT_CONFIRMED"
+            assert c.execute("SELECT status FROM queue_removals").fetchone()[0] == "COMPLETED"
+            assert c.execute("SELECT count(*) FROM queue_remote_resources").fetchone()[0] == 0
             c.execute("INSERT INTO candidates(id, status, magnet_url, torrent_hash) "
                       "VALUES(2, 'APPROVED', 'magnet:test', ?)", ("A" * 40,))
         new_job = await downloads.enqueue_telegraph_download(2)
-        assert downloads._claim_pending_job_sync() is None
-        remote.keep_after_delete = False
-        assert await downloads.process_operations() == 1
-        assert not source.exists() and downloads._claim_pending_job_sync()["task_id"] == new_job.task_id
+        assert downloads._claim_pending_job_sync()["task_id"] == new_job.task_id
+        assert remote.deleted == []
         assert len(result["operation_ids"]) == 1
 
 
@@ -273,7 +272,7 @@ def test_upgrade_029_conflict_rolls_back_all_new_tables_and_guards(tmp_path):
         assert c.execute("SELECT count(*) FROM schema_migrations WHERE version = 29").fetchone()[0] == 1
 
 
-def test_legacy_torrent_failure_reserves_slot_without_new_resource_row(database, tmp_path):
+def test_legacy_torrent_failure_releases_slot_and_keeps_no_resource_row(database, tmp_path):
     job_id = pending(database, "EH_TORRENT")
     downloads = DownloadService(database, tmp_path)
     downloads._claim_pending_job_sync()
@@ -282,11 +281,11 @@ def test_legacy_torrent_failure_reserves_slot_without_new_resource_row(database,
                   (json.dumps({"hash": "b" * 40}), job_id))
     downloads._mark_job_failed_sync(job_id, "TEMPORARY", "controlled legacy failure")
     with database.connection() as c:
-        assert c.execute("SELECT state FROM download_jobs WHERE id = ?", (job_id,)).fetchone()[0] == "STOPPING"
+        assert c.execute("SELECT state FROM download_jobs WHERE id = ?", (job_id,)).fetchone()[0] == "FAILED"
         assert c.execute("SELECT status FROM queue_attempts").fetchone()[0] == "FAILED"
-        assert c.execute("SELECT action, status FROM queue_operations").fetchone() == ("cancel", "PENDING")
-    with pytest.raises(ValueError, match="作品槽"):
-        downloads._enqueue_sync(1, "TELEGRAPH", "blocked", "{}")
+        assert c.execute("SELECT count(*) FROM queue_operations").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM queue_remote_resources").fetchone()[0] == 0
+    assert downloads._enqueue_sync(1, "TELEGRAPH", "next-source", "{}").created
 
 
 @pytest.mark.asyncio

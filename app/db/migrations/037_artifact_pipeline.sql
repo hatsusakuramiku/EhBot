@@ -15,7 +15,15 @@ CREATE TABLE artifact_versions (
     library_relative_path TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- Assigning the new projection identity is migration bookkeeping, not a late
+-- worker write. 027 rejects every artifact UPDATE for a stopped/cancelled job;
+-- bypass that guard only for this transaction and restore it immediately.
+DROP TRIGGER IF EXISTS queue_artifact_update_guard;
 UPDATE artifacts SET artifact_id = lower(hex(randomblob(16)));
+CREATE TRIGGER queue_artifact_update_guard BEFORE UPDATE ON artifacts
+WHEN EXISTS(SELECT 1 FROM download_jobs WHERE id = NEW.job_id AND state IN ('STOPPING', 'CANCELLED')) BEGIN
+    SELECT RAISE(ABORT, 'QUEUE_STALE_ARTIFACT');
+END;
 -- Historical files do not prove which execution produced their bytes.
 INSERT INTO artifact_versions(artifact_id, projection_id, candidate_id, job_id,
     task_id, artifact_type, path, sha256, size_bytes, page_count, library_relative_path)

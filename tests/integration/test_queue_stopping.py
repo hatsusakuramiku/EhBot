@@ -3,7 +3,9 @@ import asyncio
 
 import pytest
 
+from app.downloads.queue import task_snapshot
 from app.downloads.service import DownloadError, DownloadService
+from app.torrent.service import PROVIDER_NAME
 from tests.integration.test_queue_control import database, observed, pending
 
 
@@ -51,32 +53,55 @@ async def test_stop_waits_for_provider_cleanup_before_releasing_slot(database, t
 
 
 @pytest.mark.asyncio
-async def test_unconfirmed_remote_stop_keeps_slot_and_retries_durable_intent(database, tmp_path):
-    reachable = False
-    calls = []
-
-    async def stop_remote(operation):
-        calls.append(operation["operation_id"])
-        if not reachable:
-            raise DownloadError("REMOTE_UNREACHABLE", "controlled remote outage")
-
-    service = DownloadService(database, tmp_path, torrent_stop=stop_remote,
-                              telegraph_preflight=lambda _: asyncio.sleep(0))
+async def test_torrent_switch_source_does_not_depend_on_remote_stop(database, tmp_path):
+    service = DownloadService(database, tmp_path, telegraph_preflight=lambda _: asyncio.sleep(0))
     job_id = pending(database, "EH_TORRENT")
     service._claim_pending_job_sync()
     service._park_job_sync(job_id, {"hash": "a" * 40})
     receipt = await service.command(job_id, "switch-source", provider="TELEGRAPH", **observed(database, job_id))
-    assert await service.process_operations() == 0
+    assert await service.process_operations() == 1
     snapshot = await service.get_task(receipt["task_id"])
-    assert snapshot["status"] == "STOPPING"
-    assert snapshot["operations"][0]["error_code"] == "REMOTE_UNREACHABLE"
-    with pytest.raises(DownloadError):
-        await service.enqueue_telegraph_download(1)
-    reachable = True
-    # A new service can resume the exact saved intention after restart.
-    restarted = DownloadService(database, tmp_path, torrent_stop=stop_remote)
-    assert await restarted.process_operations() == 1
-    assert calls == [receipt["operation_id"], receipt["operation_id"]]
+    assert snapshot["status"] == "CANCELLED"
+    assert snapshot["operations"][0]["status"] == "COMPLETED"
+    with database.connection() as c:
+        assert c.execute("SELECT state FROM download_jobs WHERE provider = 'TELEGRAPH'").fetchone()[0] == "PENDING"
+        assert c.execute("SELECT count(*) FROM queue_remote_resources").fetchone()[0] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action,expected", [("retry", "PENDING"), ("cancel", "CANCELLED")])
+async def test_historical_stopping_torrent_finishes_locally(database, tmp_path, action, expected):
+    """A durable old stop must not stay pending on a remote seed forever."""
+    service = DownloadService(database, tmp_path)
+    job_id = pending(database, PROVIDER_NAME)
+    service._claim_pending_job_sync()
+    service._park_job_sync(job_id, {"hash": "a" * 40})
+    with database.connection() as connection:
+        current = task_snapshot(connection, job_id)
+        connection.execute(
+            "INSERT INTO queue_remote_resources(resource_id, task_id, attempt_id, legacy_job_id, "
+            "instance_url, digest, ownership_tag, ownership, status) "
+            "VALUES('legacy', ?, ?, ?, 'http://old.invalid', ?, 'old-tag', 'UNKNOWN', 'INTENDED')",
+            (current["task_id"], current["attempt_id"], job_id, "a" * 40),
+        )
+        operation_id = service._queue_control._operation(
+            connection, job_id, action, current, {},
+        )
+        connection.execute("UPDATE download_jobs SET state = 'STOPPING' WHERE id = ?", (job_id,))
+
+    assert await service.process_operations() == 1
+
+    with database.connection() as connection:
+        state, details = connection.execute(
+            "SELECT state, details_json FROM download_jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        assert state == expected
+        if action == "retry":
+            assert details == "{}"
+        assert connection.execute(
+            "SELECT status FROM queue_operations WHERE operation_id = ?", (operation_id,)
+        ).fetchone() == ("COMPLETED",)
+        assert connection.execute("SELECT count(*) FROM queue_remote_resources").fetchone() == (0,)
 
 
 @pytest.mark.asyncio

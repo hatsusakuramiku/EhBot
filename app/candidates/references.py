@@ -11,29 +11,20 @@ from app.downloads.queue import QueueControl, TERMINAL, task_snapshot
 
 
 def _stop_source(connection, database, candidate_id, *, task_ids=None):
-    """Reserve physical stops without losing existing remote cleanup handles."""
+    """Cancel live local work; the external client keeps its own seed."""
     queue = QueueControl(database)
     rows = connection.execute(
-        "SELECT id, state, provider, task_id FROM download_jobs WHERE candidate_id = ? ORDER BY id", (candidate_id,),
+        "SELECT id, state, task_id FROM download_jobs WHERE candidate_id = ? ORDER BY id", (candidate_id,),
     ).fetchall()
-    for job_id, state, provider, task_id in rows:
+    for job_id, state, task_id in rows:
         if task_ids is not None and task_id not in task_ids:
             continue
         if connection.execute(
             "SELECT 1 FROM queue_operations WHERE task_id = ? AND status NOT IN ('COMPLETED', 'FAILED')", (task_id,),
         ).fetchone() is not None:
             continue
-        remote = connection.execute(
-            "SELECT 1 FROM queue_remote_resources WHERE task_id = ? AND status <> 'STOP_CONFIRMED'", (task_id,),
-        ).fetchone() is not None
-        if state == 'COMPLETED' and provider == 'EH_TORRENT' and remote:
-            queue._apply(connection, job_id, 'stop-seeding', task_snapshot(connection, job_id), {})
-        elif state not in TERMINAL:
+        if state not in TERMINAL:
             queue._apply(connection, job_id, 'cancel', task_snapshot(connection, job_id), {})
-        elif remote:
-            # A terminal legacy row can still own an unconfirmed remote push.
-            queue._operation(connection, job_id, 'cancel', task_snapshot(connection, job_id), {})
-            connection.execute("UPDATE download_jobs SET state = 'STOPPING' WHERE id = ?", (job_id,))
 
 
 def request_reference(database, candidate_id: int, gallery_id: int, token: str | None) -> dict:

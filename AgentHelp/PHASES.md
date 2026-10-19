@@ -13,6 +13,8 @@
 - P5=`2ea49f2`，P6=`c61af7e`；[P5 核对](R92_REQUIREMENT_AUDIT.md)、[P6 核对](R93_COMPLETION_AUDIT.md)、[P7 核对](R94_COMPLETION_AUDIT.md)。阶段验收后立即暂存代码、测试及文档并本地提交，核对 SHA 再进入下一阶段。
 - **P9 / R96 已验收并本地提交 f60412b**：rc12/038，2710 collected only / 454 个不同相关用例通过；会话/心跳、周期恢复、恢复上限、独立预算与 TG 持久冷却。Linux guardian 已由 P12 在真实 Linux 实跑；[P9 核对](R96_COMPLETION_AUDIT.md)。37 blobs/空暂存区/027–038 已核实；P10–P12 均已完成验收，当前没有未验收阶段。
 - **P10 / R97 committed f03c977**, **P11 / R98 committed 22a2946**, **P12 / R99 accepted** (rc14/039): shared CAS/receipts, v2/legacy mappings, native WS, conflict drafts, maintenance and manual-source convergence. The Windows full suite passed 3093; the final real Linux/Docker run passed **3093 in 4266.07s, 3/3 stages, exit 0**, including the managed 7-Zip toolchain, offline fail-closed, POSIX guardian and cancellation checks. See [P12 核对](P12_ACCEPTANCE_AUDIT.md).
+- **R100 implemented and committed locally (2026-10-17):** `0.3.0rc14 / schema040` (version unchanged). External qBittorrent owns its seeds: cancel/retry/switch/remove stop only local work, existing readable infohashes are reusable, and delivered torrents leave the active queue. `TORRENT_KEEP_SEEDING`, `stop-seeding` and seed notes are removed. Targeted regression covered 16 related files (257 collected), including historical `STOPPING` cancel/retry; no full suite. See `progress.md` R100 and `TORRENT_REMOTE_LIFECYCLE_PROPOSAL.md`.
+- **R101 implemented and committed locally (2026-10-18):** `0.3.0rc14 / schema041` (version unchanged). Torrent concurrency is configurable (default 3, range 1–16); one stalled/parked torrent occupies one slot instead of blocking all later EH torrents. New EhBot hashes are force-started without changing qB global queue settings or existing seeds. Targeted queue/torrent/settings/migration regression passed; no full suite. See `progress.md` R101 and `TORRENT_CONCURRENCY_PROPOSAL.md`.
 
 ### 验收前接续记录（历史快照，当前状态以上方 P12 条目为准）
 
@@ -225,9 +227,13 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 
 ## Current phase status (2026-10-17)
 
-**P12 / R99 is finally accepted on Windows and real Linux/Docker.** Version `0.3.0rc14`; schema `039`; 027–039 frozen. Final Linux run: **3/3 stages PASS, exit 0** — managed 7-Zip 15/15, offline fail-closed, full suite **3093 passed in 4266.07s, 0 failed / 0 error**. The pre-fix Linux census was 3090 passed / 3 failed; all three were test-contract/isolation issues and were repaired without product changes. POSIX guardian/cancellation passed directly on Linux (7 passed). No push, release, deployment or real supplier/database operation.
+**R100 and R101 are committed locally and await operator review.** The project version remains `0.3.0rc14`; schema `041`; 027–039 remain frozen and 040/041 belong to this commit. External qBittorrent owns its seeds, only local attempts are stopped or requeued, and remote torrent concurrency is bounded by a stored setting rather than a single hard-coded slot. No push, release or deployment.
+
+**P12 / R99 remains the last accepted baseline on Windows and real Linux/Docker.** Version `0.3.0rc14`; schema `039`; 027–039 frozen. Final Linux run: **3/3 stages PASS, exit 0** — managed 7-Zip 15/15, offline fail-closed, full suite **3093 passed in 4266.07s, 0 failed / 0 error**. The pre-fix Linux census was 3090 passed / 3 failed; all three were test-contract/isolation issues and were repaired without product changes. POSIX guardian/cancellation passed directly on Linux (7 passed). No push, release, deployment or real supplier/database operation.
 
 | 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
 |------|------------|--------|------|------|
 | R98 / P11 | 0.3.0rc14 / 2026-10-16 | Bounded approval rotation, thumbnail PENDING race fix, lock-free ComicInfo preparation, fair metadata synchronization | 131 focused tests passed | `progress.md` R98, `P11_REMAINING_DEFECTS_AUDIT.md` |
 | R99 / P12 | 0.3.0rc14 / 2026-10-17 | Real Linux/Docker final acceptance: toolchain, offline fail-closed, POSIX guardian/cancellation, full suite | 3093 passed / 0 failed on Linux; 3093 / 0 on Windows | `progress.md` R99, `P12_ACCEPTANCE_AUDIT.md` |
+| R100 | 0.3.0rc14 / 2026-10-17 | External qBittorrent owns seeds; local-only cancel/retry/switch/remove, reusable existing seeds, delivered jobs leave the active queue, remove keep-seeding/stop-seeding, migration 040 | 16 related files / 257 collected; targeted pass, no full suite | `progress.md` R100, `TORRENT_REMOTE_LIFECYCLE_PROPOSAL.md` |
+| R101 | 0.3.0rc14 / 2026-10-18 | Configurable EH-torrent concurrency (default 3, 1–16), per-hash force-start for new qB additions, stalled job no longer blocks later torrents, migration 041 | targeted queue/torrent/settings/migration pass | `progress.md` R101, `TORRENT_CONCURRENCY_PROPOSAL.md` |

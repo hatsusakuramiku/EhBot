@@ -206,7 +206,7 @@ def test_a_job_with_nothing_to_report_gets_no_line() -> None:
     assert job_summary(make_job(1, state="PENDING"))["torrent"]["detail"] is None
 
 
-def test_a_seeding_job_says_so_beside_its_completed_state() -> None:
+def test_a_completed_torrent_has_no_seed_note_or_action() -> None:
     job = make_job(
         1,
         state="COMPLETED",
@@ -214,12 +214,11 @@ def test_a_seeding_job_says_so_beside_its_completed_state() -> None:
         details={"seeding": True, "upspeed": 8 * 1024},
     )
     payload = job_summary(job)
-    # 「已完成」alone would tell the operator this job stopped using their
-    # upstream, which is exactly what it has not done.
     assert payload["state"]["code"] == "COMPLETED"
-    assert payload["note"]["label"] == "正在做种"
-    assert payload["torrent"]["detail"] == "↑8 KiB/s"
-    assert payload["actions"]["stop_seeding"] is True
+    assert payload["note"] is None
+    assert payload["torrent"]["detail"] is None
+    assert "stop_seeding" not in payload["actions"]
+    assert "seeding" not in payload["torrent"]
 
 
 def test_a_finished_job_that_is_not_seeding_has_no_note() -> None:

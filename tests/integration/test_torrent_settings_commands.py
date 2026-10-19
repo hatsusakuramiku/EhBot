@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 import pytest
 
-from app.archive.service import ArchiveSettingsService
+from app.archive.service import ArchiveSettingsError, ArchiveSettingsService
 from app.main import create_app
 from app.review.commands import WorkCommandError
 from tests.integration.test_settings_commands import setup, observed
@@ -59,7 +59,7 @@ async def test_two_devices_have_one_winner_and_partial_json_preserves_other_fiel
     database, system, archive, commands = await setup(tmp_path)
     password = uuid4().hex
     await archive.save_torrent_client({'base_url': 'http://remote.invalid', 'username': 'original',
-                                       'password': password, 'keep_seeding': True})
+                                       'password': password})
     original = await observed(commands, 'archive', 'torrent', username='changed')
     results = await asyncio.gather(*(commands.execute('torrent', {**original, 'idempotency_key': key})
                                     for key in ('first', 'second')), return_exceptions=True)
@@ -67,7 +67,9 @@ async def test_two_devices_have_one_winner_and_partial_json_preserves_other_fiel
     assert [result.code for result in results if isinstance(result, WorkCommandError)] == ['REVISION_CONFLICT']
     config = await archive.torrent_client()
     assert config.base_url == 'http://remote.invalid' and config.username == 'changed'
-    assert config.password == password and config.keep_seeding
+    assert config.password == password
+    with database.connection() as connection:
+        assert connection.execute("SELECT 1 FROM archive_settings WHERE key = 'torrent_keep_seeding'").fetchone() is None
     assert (await commands.versions('archive'))['auto-pack'] == 1
 
 
@@ -119,6 +121,27 @@ async def test_blank_password_preserves_and_mask_is_refused(tmp_path):
     assert error.value.code == 'SECRET_MASK_INVALID'
 
 
+@pytest.mark.asyncio
+async def test_torrent_concurrency_defaults_validates_and_survives_partial_saves(tmp_path):
+    database, system, archive, commands = await setup(tmp_path)
+    assert (await archive.torrent_client()).concurrency == 3
+    view = await archive.torrent_client_view()
+    assert view['concurrency'] == 3
+    assert view['concurrency_bounds'] == {'minimum': 1, 'maximum': 16}
+
+    await archive.save_torrent_client({'base_url': 'http://remote.invalid', 'concurrency': '2'})
+    assert (await archive.torrent_client()).concurrency == 2
+    # A partial write (or an older client that does not know this field) keeps
+    # the operator's choice instead of silently restoring the default.
+    await archive.save_torrent_client({'base_url': 'http://new.invalid'})
+    assert (await archive.torrent_client()).concurrency == 2
+
+    for invalid in ('0', '17', 'not-a-number'):
+        with pytest.raises(ArchiveSettingsError) as error:
+            await archive.save_torrent_client({'concurrency': invalid})
+        assert error.value.code == 'TORRENT_CONCURRENCY_INVALID'
+
+
 def test_http_ws_and_form_replay_same_safe_receipt(tmp_path):
     settings = _settings(tmp_path)
     with TestClient(create_app(settings), follow_redirects=False) as client:
@@ -129,7 +152,7 @@ def test_http_ws_and_form_replay_same_safe_receipt(tmp_path):
         path = '/api/v1/settings/archive/torrent'
         assert client.put(path, headers=headers, json={'base_url': 'http://remote.invalid'}).status_code == 428
         body = {**form, 'expected_revision': int(form['expected_revision']), 'base_url': 'http://remote.invalid',
-                'password': uuid4().hex, 'keep_seeding': False, 'auto_pack': False}
+                'password': uuid4().hex, 'auto_pack': False, 'concurrency': 4}
         first = client.put(path, headers=headers, json=body)
         assert first.status_code == 200, first.text
         assert set(first.json()) == {'scope', 'revision', 'status'}
@@ -138,10 +161,11 @@ def test_http_ws_and_form_replay_same_safe_receipt(tmp_path):
             name = next(name for name, entry in ready['commands'].items() if entry['path'] == path)
             replay, _ = call(ws, name, {'body': body})
             assert replay['type'] == 'command.result' and replay['data'] == first.json()
-        submitted = {**body, 'keep_seeding': 'off', 'auto_pack': 'off'}
+        submitted = {**body, 'auto_pack': 'off'}
         assert client.post('/archive-settings/torrent', data=submitted).status_code == 303
         snapshot = client.get('/api/v1/settings/archive').json()
         assert snapshot['torrent']['password_set'] and 'password' not in snapshot['torrent']
+        assert snapshot['torrent']['concurrency'] == 4
 
 
 def test_form_conflict_keeps_nonsecret_draft_and_original_identity(tmp_path):

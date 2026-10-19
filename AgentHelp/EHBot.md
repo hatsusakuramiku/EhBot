@@ -349,7 +349,7 @@ Stored / Deflate / Bzip2 / LZMA。
 | `POST /api/v1/candidates/batch` | 批量审核 | ✅ R1 |
 | `GET /api/v1/queue` | 队列快照（含进度、停滞、是否仍在推进） | ✅ R1 |
 | `GET /api/v1/history` | 已结束任务 | ✅ R1 |
-| `POST /api/v1/jobs/{id}/{action}` | pause/resume/cancel/retry/stop-seeding | ✅ R1 |
+| `POST /api/v1/jobs/{id}/{action}` | pause/resume/cancel/retry | ✅ R1 |
 | `POST /api/v1/jobs/{id}/switch-source` | 切换下载来源 | ✅ R1 |
 | `GET /api/v1/thumbnails/{hash}` | 候选封面缩略图（ETag + immutable，失败回占位图） | ✅ R2 |
 | `GET /api/v1/downloaded` | 已下载内容列表（分区计数 + 是否仍在打包） | ✅ R10 |
@@ -380,7 +380,7 @@ app/main.py     仅保留 create_app、lifespan、依赖装配（目标 < 500 �
 | `metadata_values.is_locked` | 字段锁定标记 | ✅ R2 |
 | `download_jobs.priority` | 队列优先级（`ORDER BY priority, id`，同优先级内保持 FIFO） | ✅ R2 |
 | `artifacts.page_count` | 打包页数（原先被错写进 `size_bytes`，R2 修正） | ✅ R2 |
-| `archive_settings` 键 | `keep_original`、`auto_pack_after_download`、`image_quality`、`library_path` / `work_path`、`library_template`（归档路径模板）、`library_title_source`、`path_source`（`template`/`ai`）、`ai_prompt`、`ai_fallback_to_rules`、`ai_model_source`（路径页跟随全局默认 / 单独指定）、`ai_batch_size` / `ai_concurrency` / `ai_stream` / `ai_default_include_current`（整库重排）、`torrent_*`（qBittorrent 客户端） | R8 / R29 |
+| `archive_settings` 键 | `keep_original`、`auto_pack_after_download`、`image_quality`、`library_path` / `work_path`、`library_template`（归档路径模板）、`library_title_source`、`path_source`（`template`/`ai`）、`ai_prompt`、`ai_fallback_to_rules`、`ai_model_source`（路径页跟随全局默认 / 单独指定）、`ai_batch_size` / `ai_concurrency` / `ai_stream` / `ai_default_include_current`（整库重排）、`torrent_*`（qBittorrent 客户端，含 `torrent_concurrency` 并发上限） | R8 / R29 / R101 |
 | `system_settings` 键 | `poll_interval_ms`、`source_concurrency`、`timezone`、`auto_approval_interval_minutes`、`log_level`（主题与密度**不**入库，存在浏览器 `localStorage`）；AI 总开关 `ai_enabled`；候选判定 `ai_candidate_enabled` / `_prompt` / `_override_parse_rules` / `_fallback` / `_model_source`；`parse_rules` | R13 / R50 / R52 |
 | `ai_providers` / `ai_provider_keys` / `ai_provider_models` | AI 供应商、其轮询 API Key（`cipher` 密文 + 冷却/失败计数）与可用模型名（含验证时间/结果/原因） | ✅ R28 |
 | `ai_providers.custom_headers` / `.default_params`、`ai_provider_models.params` | 供应商级请求头与默认参数、模型级参数覆盖（迁移 `019`，JSON 文本，默认 `{}`） | ✅ R31 |

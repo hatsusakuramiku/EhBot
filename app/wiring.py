@@ -475,9 +475,6 @@ def build_lifespan(
                 default_library_path=app_settings.library_path,
                 default_work_path=app_settings.work_path,
                 default_torrent_category=app_settings.torrent_category,
-                default_torrent_keep_seeding=(
-                    app_settings.torrent_keep_seeding
-                ),
             )
             if app_settings.telegraph_enabled:
                 # A dedicated client with no cookies or auth headers: the page
@@ -599,16 +596,6 @@ def build_lifespan(
                     lambda candidate_id: _required(
                         application, "torrent_service", TORRENT_UNAVAILABLE
                     ).push_for_candidate(candidate_id)
-                ),
-                torrent_abandon=(
-                    lambda job_id: _required(
-                        application, "torrent_service", TORRENT_UNAVAILABLE
-                    ).abandon(job_id)
-                ),
-                torrent_stop=(
-                    lambda operation: _required(
-                        application, "torrent_service", TORRENT_UNAVAILABLE
-                    ).stop_for_operation(operation)
                 ),
                 stop_pack=(lambda task_id: application.state.conversion_service.stop_attempt(task_id)),
                 cleanup_removals=(lambda: application.state.archived_work_service.process_removals()),

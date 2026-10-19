@@ -69,11 +69,8 @@ async def test_late_eh_persistence_cannot_finish_or_recreate_revoked_job(databas
 @pytest.mark.asyncio
 @pytest.mark.parametrize("replacement", [False, True])
 async def test_late_torrent_completion_cannot_commit_to_cancelled_or_reused_job(database, tmp_path, replacement):
-    async def confirmed_stop(operation):
-        return None
     archive = ArchivedWorkService(database, tmp_path, tmp_path)
-    service = DownloadService(database, tmp_path, torrent_stop=confirmed_stop,
-                              cleanup_removals=archive.process_removals)
+    service = DownloadService(database, tmp_path, cleanup_removals=archive.process_removals)
     job_id = pending(database, "EH_TORRENT")
     original = service._claim_pending_job_sync()
     service._park_job_sync(job_id, {"hash": "a" * 40})
@@ -86,7 +83,8 @@ async def test_late_torrent_completion_cannot_commit_to_cancelled_or_reused_job(
         expected_state = "DOWNLOADING"
     else:
         await service.command(job_id, "cancel", **observed(database, job_id))
-        expected_state = "STOPPING"
+        assert await service.process_operations() == 1
+        expected_state = "CANCELLED"
     before = await service.get_task(observed(database, job_id)["task_id"])
     payload = tmp_path / "late-delivery.zip"
     payload.write_bytes(b"controlled delivery bytes")

@@ -61,7 +61,6 @@ JOB_ACTIONS: dict[str, str] = {
     "pause": "pause_job",
     "resume": "resume_job",
     "cancel": "cancel_job",
-    "stop-seeding": "stop_seeding",
 }
 
 #: The two actions that take an argument, so they cannot live in the table
@@ -729,7 +728,7 @@ def _translate(exc: Exception) -> Exception:
         # in order to decide between showing an error and refreshing the list.
         status = 404 if str(code).endswith("_NOT_FOUND") else 400
         if code in {"REVISION_CONFLICT", "TASK_SUPERSEDED", "IDEMPOTENCY_CONFLICT", "WORK_SLOT_OCCUPIED",
-                    "OPERATION_IN_PROGRESS", "REMOTE_RECONCILIATION_REQUIRED", "SOURCE_CHANGED"}:
+                    "OPERATION_IN_PROGRESS", "SOURCE_CHANGED"}:
             status = 409
         return ApiError(str(code), str(message), status_code=status)
     return exc

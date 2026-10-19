@@ -6,7 +6,7 @@
      data-reveal-url="{{ url_for('api_account_reveal', account_id='ACCOUNT_ID').path }}"
      data-operation-url="{{ url_for('api_account_operation', operation_id='OPERATION_ID').path }}"
      data-csrf="{{ csrf_token }}">
-  <p class="ui-hint">停用保留配置与登录会话；编辑凭据会先停止旧执行。保存字段默认显示掩码，可显示、隐藏和修改。测试连接、启用和登录使用已保存的配置，请先保存修改。TG 登录会话不提供导出。</p>
+  <p class="ui-hint">停用保留配置与登录会话；编辑凭据会先停止旧执行。保存字段默认显示掩码，可显示、隐藏和修改。测试连接、启用和登录使用已保存的配置，请先保存修改。TG 用户账号需先完成登录再启用；验证码与两步验证密码可以一起提交。TG 登录会话不提供导出。</p>
   <noscript><p class="ui-hint">账号管理需要 JavaScript；原生客户端可使用共享账号 API。</p></noscript>
   <p data-account-notice role="status" aria-live="polite"></p>
   <section class="ui-panel">

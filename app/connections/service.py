@@ -551,7 +551,11 @@ class AccountService:
                         login.challenge, code=code, password=password,
                     )
                 except TelegramUserError as exc:
-                    if exc.code == "TELEGRAM_USER_PASSWORD_NEEDED":
+                    if exc.code in {
+                        "TELEGRAM_USER_PASSWORD_NEEDED", "TELEGRAM_USER_PASSWORD_INVALID",
+                    }:
+                        # The code was accepted before the password was checked,
+                        # so a later retry must not send that consumed code again.
                         login.challenge = replace(login.challenge, requires_password=True)
                         self._states[account_id] = TelegramUserAccount("awaiting_password", True)
                         self._notify()

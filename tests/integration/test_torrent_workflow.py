@@ -76,6 +76,7 @@ class FakeClient:
     def __init__(self, *, content_path: str = "", size: int = 1234,
                  on_add_status: dict | None = None) -> None:
         self.added: list[bytes] = []
+        self.force_started: list[str] = []
         self.deleted: list[tuple[str, bool]] = []
         self.logins = 0
         self.rows: list[dict] = []
@@ -116,12 +117,18 @@ class FakeClient:
                 tag = re.search(rb'name="tags"\r\n\r\n([^\r\n]+)', request.content)
                 self.ownership_tag = tag.group(1).decode() if tag else ""
                 if self.add_conflicts:
+                    # A modern client reports an already-held hash this way.
+                    self.seed_status(tags="another-application")
                     return httpx.Response(409, text="Conflict")
                 if self.add_status == 200 and self.on_add_status is not None:
                     self.seed_status(**self.on_add_status)
                 return httpx.Response(self.add_status, text="Ok.")
             if path.endswith("/torrents/info"):
                 return httpx.Response(200, json=self.rows)
+            if path.endswith("/torrents/setForceStart"):
+                form = dict(parse_qsl(request.content.decode("utf-8")))
+                self.force_started.append(form.get("hashes", ""))
+                return httpx.Response(200, text="Ok.")
             if path.endswith("/torrents/delete"):
                 form = dict(
                     parse_qsl(request.content.decode("utf-8"))
@@ -222,7 +229,6 @@ def build_torrent_service(
     tmp_path: Path,
     fake: FakeClient,
     *,
-    keep_seeding: bool = True,
     configured: bool = True,
     auto_pack: bool = False,
     exhentai: httpx.MockTransport | None = None,
@@ -237,7 +243,6 @@ def build_torrent_service(
         category="ehbot",
         save_path="/downloads/ehbot",
         local_save_path=str(tmp_path / "seed"),
-        keep_seeding=keep_seeding,
         auto_pack=auto_pack,
     )
 
@@ -268,7 +273,6 @@ def build_download_service(
         database,
         tmp_path / "work",
         torrent_push=torrent.push_for_candidate,
-        torrent_abandon=torrent.abandon,
         telegraph_download=lambda candidate_id: asyncio.sleep(0),
         telegraph_preflight=lambda candidate_id: asyncio.sleep(0),
     )
@@ -304,6 +308,7 @@ async def test_a_pushed_torrent_parks_instead_of_finishing(
     assert jobs[0].details["hash"] == TORRENT_DIGEST
     assert jobs[0].is_waiting_for_peers is True
     assert len(fake.added) == 1
+    assert fake.force_started == [TORRENT_DIGEST]
     # The worker must not claim it again; a parked job is the poller's.
     assert await downloads._process_one() is False  # noqa: SLF001
 
@@ -566,29 +571,27 @@ async def test_a_finished_directory_is_packed_in_natural_order(
 
 
 @pytest.mark.asyncio
-async def test_seeding_is_dropped_only_when_the_operator_asked(
+async def test_delivery_leaves_the_external_seed_running(
     tmp_path: Path,
 ) -> None:
     database = Database(tmp_path / "ehbot.db")
     candidate_id = await seed_torrent_candidate(database)
     write_seed_archive(tmp_path)
     fake = FakeClient(content_path="/downloads/ehbot/Book.zip")
-    torrent = build_torrent_service(
-        database, tmp_path, fake, keep_seeding=False
-    )
+    torrent = build_torrent_service(database, tmp_path, fake)
     downloads = build_download_service(database, tmp_path, torrent)
     await downloads.enqueue_torrent_download(candidate_id)
     await downloads._process_one()  # noqa: SLF001
-
-    # The transfer must be created by this attempt, rather than pre-existing
-    # in another application's client. Confirm its actual ownership tag.
     fake.seed_status(state="uploading", progress=1.0, tags=fake.ownership_tag)
 
     await torrent.poll_once()
 
-    # Removed from the client, but never with deleteFiles: the payload EhBot
-    # just hard-linked must survive.
-    assert fake.deleted == [(TORRENT_DIGEST, False)]
+    jobs = await downloads.list_jobs_for_candidate(candidate_id)
+    assert jobs[0].state == "COMPLETED"
+    assert "seeding" not in jobs[0].details
+    # The client owns the seed now: EhBot neither deletes nor stops it.
+    assert fake.deleted == []
+    assert all(job.job_id != jobs[0].job_id for job in await downloads.list_active_jobs())
 
 
 @pytest.mark.asyncio
@@ -610,24 +613,20 @@ async def test_a_hash_that_vanished_from_the_client_is_retryable(
     await torrent.poll_once()
 
     jobs = await downloads.list_jobs_for_candidate(candidate_id)
-    assert jobs[0].state == "STOPPING"
+    assert jobs[0].state == "FAILED"
     assert jobs[0].error_code == "TORRENT_VANISHED"
-    assert jobs[0].is_retryable is False
+    assert jobs[0].is_retryable is True
     task = await downloads.get_task(jobs[0].task_id)
     assert task["attempts"][0]["status"] == "FAILED"
-    await torrent.stop_for_operation({"task_id": jobs[0].task_id, "legacy_job_id": jobs[0].job_id,
-                                      "resource_json": "{}"})
-    operation = downloads._queue_control.pending_operations()[0]
-    downloads._queue_control.finish_operation(operation)
+    assert downloads._queue_control.pending_operations() == []
+    with database.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM queue_remote_resources").fetchone()[0] == 0
 
-    # A retry must persist reconciliation before any re-push. P3 executes
-    # this operation only after the previous remote handle is confirmed stopped.
+    # The external client is not consulted or altered on a retry.
     assert len(fake.added) == 1
     state = await downloads.retry_job(jobs[0].job_id)
-    assert state == "STOPPING"
+    assert state == "PENDING"
     assert len(fake.added) == 1
-    with database.connection() as connection:
-        assert connection.execute("SELECT action, status FROM queue_operations WHERE action = 'retry'").fetchone() == ('retry', 'PENDING')
 
 
 @pytest.mark.asyncio
@@ -645,9 +644,11 @@ async def test_a_client_error_state_fails_the_job(tmp_path: Path) -> None:
 
     jobs = await downloads.list_jobs_for_candidate(candidate_id)
     assert jobs[0].error_code == "TORRENT_PUSH_REJECTED"
-    assert jobs[0].state == "STOPPING" and jobs[0].is_retryable is False
+    assert jobs[0].state == "FAILED" and jobs[0].is_retryable is True
     task = await downloads.get_task(jobs[0].task_id)
     assert task["attempts"][0]["status"] == "FAILED"
+    assert downloads._queue_control.pending_operations() == []
+    assert fake.deleted == []
 
 
 @pytest.mark.asyncio
@@ -674,7 +675,7 @@ async def test_a_restart_reattaches_to_a_parked_torrent(
 
 
 @pytest.mark.asyncio
-async def test_switching_to_the_preview_source_removes_the_torrent(
+async def test_switching_to_the_preview_source_keeps_the_remote_torrent(
     tmp_path: Path,
 ) -> None:
     """The operator's answer to a stall, and it must be idempotent."""
@@ -689,10 +690,13 @@ async def test_switching_to_the_preview_source_removes_the_torrent(
     torrent_job = (await downloads.list_jobs_for_candidate(candidate_id))[0]
 
     await downloads.switch_source(torrent_job.job_id, "TELEGRAPH")
+    await downloads.process_operations()
 
     assert fake.deleted == []
     jobs = await downloads.list_jobs_for_candidate(candidate_id)
-    assert [(job.provider, job.state) for job in jobs] == [("EH_TORRENT", "STOPPING")]
+    assert {(job.provider, job.state) for job in jobs} == {
+        ("EH_TORRENT", "CANCELLED"), ("TELEGRAPH", "PENDING"),
+    }
     with database.connection() as connection:
         operation = connection.execute("SELECT action, params_json FROM queue_operations").fetchone()
         assert operation[0] == 'switch-source'
@@ -700,7 +704,7 @@ async def test_switching_to_the_preview_source_removes_the_torrent(
 
 
 @pytest.mark.asyncio
-async def test_cancelling_a_parked_job_takes_it_out_of_the_client(
+async def test_cancelling_a_parked_job_ends_only_the_local_task(
     tmp_path: Path,
 ) -> None:
     database = Database(tmp_path / "ehbot.db")
@@ -713,9 +717,10 @@ async def test_cancelling_a_parked_job_takes_it_out_of_the_client(
     job_id = (await downloads.list_jobs_for_candidate(candidate_id))[0].job_id
 
     await downloads.cancel_job(job_id)
+    await downloads.process_operations()
 
     assert fake.deleted == []
-    assert (await downloads.list_jobs_for_candidate(candidate_id))[0].state == "STOPPING"
+    assert (await downloads.list_jobs_for_candidate(candidate_id))[0].state == "CANCELLED"
 
 
 @pytest.mark.asyncio
@@ -740,9 +745,11 @@ async def test_an_unreachable_client_does_not_block_cancelling(
     )
 
     await downloads.cancel_job(job_id)
+    await downloads.process_operations()
 
     jobs = await downloads.list_jobs_for_candidate(candidate_id)
-    assert jobs[0].state == "STOPPING"
+    assert jobs[0].state == "CANCELLED"
+    assert fake.deleted == []
 
 
 @pytest.mark.asyncio
@@ -896,7 +903,6 @@ def test_the_queue_shows_progress_and_offers_the_manual_actions(
                 "password": "secret",
                 "save_path": "/downloads/ehbot",
                 "local_save_path": str(tmp_path / "seed"),
-                "keep_seeding": "on",
             },
         )
         client.post(
@@ -940,10 +946,10 @@ def test_the_queue_shows_progress_and_offers_the_manual_actions(
     assert 'data-live="true"' in queue.text
 
 
-def test_the_queue_keeps_showing_a_torrent_that_is_still_seeding(
+def test_a_delivered_torrent_leaves_the_activity_queue(
     tmp_path: Path,
 ) -> None:
-    """A completed job is normally gone, but a seed is still using resources."""
+    """EhBot finishes at delivery; the external client keeps the seed."""
     settings = replace(make_settings(tmp_path), torrent_poll_seconds=1)
     database = Database(settings.data_path / "ehbot.db")
     candidate_id = asyncio.run(seed_torrent_candidate(database))
@@ -970,7 +976,6 @@ def test_the_queue_keeps_showing_a_torrent_that_is_still_seeding(
                 "password": "secret",
                 "save_path": "/downloads/ehbot",
                 "local_save_path": str(tmp_path / "seed"),
-                "keep_seeding": "on",
             },
         )
         client.post(
@@ -978,32 +983,29 @@ def test_the_queue_keeps_showing_a_torrent_that_is_still_seeding(
             data={**observed_review(client, candidate_id), "csrf_token": csrf},
         )
         deadline = time.monotonic() + 20
+        job_id = None
         while time.monotonic() < deadline:
-            queue = client.get("/activity")
-            if "\u6b63\u5728\u505a\u79cd" in queue.text:
+            with database.connection() as connection:
+                row = connection.execute(
+                    "SELECT id, state FROM download_jobs WHERE candidate_id = ?",
+                    (candidate_id,),
+                ).fetchone()
+            if row is not None and row[1] == "COMPLETED":
+                job_id = row[0]
                 break
             time.sleep(0.2)
 
-        # The lifecycle state is COMPLETED, and\u300c\u5df2\u5b8c\u6210\u300don its own would tell the
-        # operator this job has stopped using their upstream -- which is exactly
-        # what it has not done. The seeding note is a second badge beside it.
-        assert "\u6b63\u5728\u505a\u79cd" in queue.text
-        assert "\u505c\u6b62\u505a\u79cd" in queue.text
-        job_id = int(
-            asyncio.run(
-                DownloadService(
-                    database, settings.work_path
-                ).list_jobs_for_candidate(candidate_id)
-            )[0].job_id
-        )
+        assert job_id is not None
+        queue = client.get("/activity")
+        assert f'data-job-id="{job_id}"' not in queue.text
+        assert "\u6b63\u5728\u505a\u79cd" not in queue.text
+        assert "\u505c\u6b62\u505a\u79cd" not in queue.text
         stopped = client.post(
             f"/activity/jobs/{job_id}/stop-seeding", data={"csrf_token": csrf, **observed(database, job_id)}
         )
         assert stopped.status_code == 303
-        after = client.get("/activity")
-        assert "\u6b63\u5728\u505a\u79cd" in after.text
 
-    # Accepted intent does not claim physical completion.
+    # The remote client's seed and files are untouched.
     assert fake.deleted == []
 
 
@@ -1028,7 +1030,6 @@ def test_the_settings_page_saves_a_client_without_echoing_the_password(
                 "category": "ehbot",
                 "save_path": "/downloads/ehbot",
                 "local_save_path": str(tmp_path),
-                "keep_seeding": "on",
             },
         )
         assert saved.status_code == 303
@@ -1101,7 +1102,6 @@ def test_auto_pack_carries_a_delivered_torrent_into_the_library(
                 "password": "secret",
                 "save_path": "/downloads/ehbot",
                 "local_save_path": str(tmp_path / "seed"),
-                "keep_seeding": "on",
                 "auto_pack": "on",
             },
         )
@@ -1263,13 +1263,14 @@ async def test_a_failed_auto_pack_does_not_fail_the_download(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("already_present", [False, True])
-async def test_a_duplicate_push_is_refused_without_managing_the_external_torrent(
+async def test_an_existing_hash_is_attached_without_deleting_it(
     tmp_path: Path, already_present: bool,
 ) -> None:
-    """A pre-existing hash or conflicting add cannot become our managed transfer."""
+    """An existing entry is reusable when its payload is readable here."""
     database = Database(tmp_path / "ehbot.db")
     candidate_id = await seed_torrent_candidate(database)
-    fake = FakeClient()
+    write_seed_archive(tmp_path)
+    fake = FakeClient(content_path="/downloads/ehbot/Book.zip")
     fake.add_conflicts = True
     if already_present:
         fake.seed_status(tags="another-application")
@@ -1280,14 +1281,35 @@ async def test_a_duplicate_push_is_refused_without_managing_the_external_torrent
     await downloads._process_one()  # noqa: SLF001
 
     jobs = await downloads.list_jobs_for_candidate(candidate_id)
-    assert jobs[0].state == "FAILED"
-    assert jobs[0].error_code == "TORRENT_RESOURCE_SHARED"
+    assert jobs[0].state == "WAITING_TORRENT"
+    assert jobs[0].error_code is None
+    assert jobs[0].was_already_in_client is True
     assert len(fake.added) == (0 if already_present else 1)
+    assert fake.force_started == []
     assert fake.deleted == []
-    assert await torrent.poll_once() == 0
+    assert await torrent.poll_once() == 1
     with database.connection() as connection:
-        assert connection.execute("SELECT ownership, status FROM queue_remote_resources").fetchone() == ("SHARED", "STOP_CONFIRMED")
-    assert (await downloads.enqueue_telegraph_download(candidate_id)).created
+        assert connection.execute("SELECT ownership, status FROM queue_remote_resources").fetchone() == ("UNKNOWN", "REGISTERED")
+
+
+@pytest.mark.asyncio
+async def test_an_existing_hash_without_a_readable_path_fails_clearly(
+    tmp_path: Path,
+) -> None:
+    database = Database(tmp_path / "ehbot.db")
+    candidate_id = await seed_torrent_candidate(database)
+    fake = FakeClient(content_path="")
+    fake.add_conflicts = True
+    torrent = build_torrent_service(database, tmp_path, fake)
+    downloads = build_download_service(database, tmp_path, torrent)
+    await downloads.enqueue_torrent_download(candidate_id)
+
+    await downloads._process_one()  # noqa: SLF001
+
+    jobs = await downloads.list_jobs_for_candidate(candidate_id)
+    assert jobs[0].state == "FAILED"
+    assert jobs[0].error_code == "TORRENT_EXISTING_PATH_UNMAPPED"
+    assert fake.deleted == []
 
 
 @pytest.mark.asyncio
@@ -1316,73 +1338,9 @@ async def test_polling_records_the_progress_the_dashboard_reads(
 
 
 @pytest.mark.asyncio
-async def test_a_finished_torrent_stays_visible_while_it_seeds(
+async def test_stop_seeding_is_no_longer_a_task_command(
     tmp_path: Path,
 ) -> None:
-    """Seeding uses the operator's bandwidth, so the job must not vanish.
-
-    Every other provider is finished the moment the job completes; this one
-    leaves the client uploading, which is something the dashboard has to show.
-    """
-    database = Database(tmp_path / "ehbot.db")
-    candidate_id = await seed_torrent_candidate(database)
-    write_seed_archive(tmp_path)
-    fake = FakeClient(content_path="/downloads/ehbot/Book.zip")
-    torrent = build_torrent_service(database, tmp_path, fake)
-    downloads = build_download_service(database, tmp_path, torrent)
-    await downloads.enqueue_torrent_download(candidate_id)
-    await downloads._process_one()  # noqa: SLF001
-    fake.seed_status(state="uploading", progress=1.0, upspeed=4096)
-
-    await torrent.poll_once()
-
-    jobs = await downloads.list_jobs_for_candidate(candidate_id)
-    assert jobs[0].state == "COMPLETED"
-    assert jobs[0].is_seeding is True
-    assert jobs[0].upload_speed == 4096
-    # The seed was left alone: a delete here would stop sharing the payload.
-    assert fake.deleted == []
-    assert any(
-        job.job_id == jobs[0].job_id
-        for job in await downloads.list_active_jobs()
-    )
-
-
-@pytest.mark.asyncio
-async def test_stopping_the_seed_removes_the_entry_but_keeps_the_archive(
-    tmp_path: Path,
-) -> None:
-    """The operator ends seeding; the archive the library registered stays."""
-    database = Database(tmp_path / "ehbot.db")
-    candidate_id = await seed_torrent_candidate(database)
-    write_seed_archive(tmp_path)
-    fake = FakeClient(content_path="/downloads/ehbot/Book.zip")
-    torrent = build_torrent_service(database, tmp_path, fake)
-    downloads = build_download_service(database, tmp_path, torrent)
-    await downloads.enqueue_torrent_download(candidate_id)
-    await downloads._process_one()  # noqa: SLF001
-    fake.seed_status(state="uploading", progress=1.0, upspeed=4096)
-    await torrent.poll_once()
-    job_id = (await downloads.list_jobs_for_candidate(candidate_id))[0].job_id
-
-    await downloads.stop_seeding(job_id)
-
-    jobs = await downloads.list_jobs_for_candidate(candidate_id)
-    assert jobs[0].state == "COMPLETED"
-    assert jobs[0].is_seeding is True
-    # Files are never deleted, so the archive conversion picked up survives.
-    assert fake.deleted == []
-    assert Path(jobs[0].artifact_path).exists()
-    assert any(
-        job.job_id == job_id for job in await downloads.list_active_jobs()
-    )
-
-
-@pytest.mark.asyncio
-async def test_only_a_finished_torrent_can_have_its_seed_stopped(
-    tmp_path: Path,
-) -> None:
-    """A job still waiting on peers is cancelled, not un-seeded."""
     database = Database(tmp_path / "ehbot.db")
     candidate_id = await seed_torrent_candidate(database)
     fake = FakeClient()
@@ -1393,6 +1351,6 @@ async def test_only_a_finished_torrent_can_have_its_seed_stopped(
     job_id = (await downloads.list_jobs_for_candidate(candidate_id))[0].job_id
 
     with pytest.raises(DownloadError) as excinfo:
-        await downloads.stop_seeding(job_id)
+        downloads._queue_control.internal_command(job_id, "stop-seeding")
 
-    assert excinfo.value.code == "JOB_NOT_SEEDING"
+    assert excinfo.value.code == "ACTION_UNKNOWN"

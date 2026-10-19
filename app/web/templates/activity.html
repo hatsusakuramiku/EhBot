@@ -119,13 +119,6 @@
                       formaction=job_base ~ "/switch-source",
                       variant="ghost", size="sm", key=job.job_id) }}
         {% endif %}
-        {% if job.actions.stop_seeding %}
-        {#- Plain: it removes the client entry and nothing else. The archived
-            files stay where they were published. -#}
-        <button class="ui-btn" data-size="sm" data-variant="ghost" type="submit"
-                formaction="{{ job_base }}/stop-seeding"
-                title="从 qBittorrent 移除条目，不删除已归档的文件">停止做种</button>
-        {% endif %}
         {% if job.actions.cancel %}
         {{ ui.confirm("取消", "取消这项任务",
                       "排队任务可立即取消；正在执行的任务先登记停止意图，停止确认后才释放作品槽。审批事实保留。",

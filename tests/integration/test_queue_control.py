@@ -106,7 +106,7 @@ def test_retry_new_task_and_attempt_preserves_history_and_rejects_old_draft(data
 
 
 @pytest.mark.parametrize('terminal,action', [('FAILED', 'retry'), ('COMPLETED', 'restart')])
-def test_remote_stop_intent_preserves_finished_attempt(database, tmp_path, terminal, action):
+def test_saved_torrent_handle_requeues_without_a_remote_stop(database, tmp_path, terminal, action):
     service = DownloadService(database, tmp_path)
     job_id = pending(database, 'EH_TORRENT')
     attempt = service._claim_pending_job_sync()
@@ -115,19 +115,13 @@ def test_remote_stop_intent_preserves_finished_attempt(database, tmp_path, termi
                   (json.dumps({'hash': 'a' * 40}), job_id))
     if terminal == 'FAILED':
         service._mark_job_failed_sync(job_id, 'TEMPORARY', 'original failure')
-        # A legacy remote handle now also retains its slot on failure. Only
-        # after the fixture confirms its stop can a new retry be requested.
-        with pytest.raises(DownloadError) as blocked:
-            asyncio.run(service.command(job_id, action, **observed(database, job_id)))
-        assert blocked.value.code == 'JOB_NOT_RETRYABLE'
-        operation = service._queue_control.pending_operations()[0]
-        service._queue_control.finish_operation(operation)
     else:
         service._mark_job_completed_sync(job_id)
     with database.connection() as c:
         original = c.execute('SELECT * FROM queue_attempts WHERE attempt_id = ?', (attempt['attempt_id'],)).fetchone()
     result = asyncio.run(service.command(job_id, action, **observed(database, job_id)))
-    assert result['state'] == 'STOPPING' and result['operation_id']
+    assert result['state'] == 'PENDING' and 'operation_id' not in result
+    assert service._queue_control.pending_operations() == []
     with database.connection() as c:
         assert c.execute('SELECT * FROM queue_attempts WHERE attempt_id = ?', (attempt['attempt_id'],)).fetchone() == original
         assert c.execute('SELECT count(*) FROM queue_attempts').fetchone()[0] == 1
@@ -349,7 +343,7 @@ def test_retry_refusal_performs_no_remote_side_effects(database, tmp_path):
     called = []
     async def remote(*args):
         called.append(args)
-    service = DownloadService(database, tmp_path, torrent_push=remote, torrent_abandon=remote)
+    service = DownloadService(database, tmp_path)
     job_id = pending(database, 'EH_TORRENT')
     with pytest.raises(DownloadError):
         asyncio.run(service.retry_job(job_id))
@@ -435,10 +429,11 @@ def test_upgrade_027_preserves_finished_attempt_and_is_idempotent(tmp_path):
     asyncio.run(db.initialize())
     asyncio.run(db.initialize())
     result = asyncio.run(service.command(job_id, 'retry', **observed(db, job_id)))
-    assert result['state'] == 'STOPPING'
+    assert result['state'] == 'PENDING' and 'operation_id' not in result
     assert asyncio.run(service.get_task(attempt['task_id']))['attempts'] == before
     with db.connection() as c:
         assert c.execute('SELECT count(*) FROM schema_migrations WHERE version = 28').fetchone()[0] == 1
+        assert c.execute('SELECT count(*) FROM schema_migrations WHERE version = 40').fetchone()[0] == 1
 
 
 def test_upgrade_with_two_active_sources_rolls_back_and_keeps_both_remote_records(tmp_path):

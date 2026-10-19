@@ -378,15 +378,47 @@ class TelegramUserClient:
         belongs to the auth key that requested it, so a new one turns a correct
         code into `PHONE_CODE_EXPIRED`. The 2FA password step needs the same
         session, which is why the challenge keeps it across both submissions.
+
+        Both fields may arrive in one submission: an operator who knows the
+        account has 2FA will often type the code and the password together.
+        The code must still be sent first, and the password only after Telegram
+        answers `SESSION_PASSWORD_NEEDED`. Once `requires_password` is set, the
+        already-consumed code is ignored so the second submission cannot replay
+        it and turn a valid password into `PHONE_CODE_EXPIRED`.
         """
         client = await self._connect(session=challenge.session)
         try:
-            if password:
+            if challenge.requires_password:
+                if not password:
+                    raise TelegramUserError(
+                        "TELEGRAM_USER_PASSWORD_NEEDED",
+                        "该账户开启了两步验证，请输入密码",
+                    )
                 await client.sign_in(password=password)
+            elif code:
+                try:
+                    await client.sign_in(
+                        phone=challenge.phone,
+                        code=code.strip(),
+                        phone_code_hash=challenge.phone_code_hash,
+                    )
+                except Exception as exc:  # noqa: BLE001 - provider boundary
+                    # A first submission may already carry the 2FA password.
+                    # Send it on the same client only after the code was
+                    # accepted; any other refusal stays a code failure.
+                    if password and type(exc).__name__ == "SessionPasswordNeededError":
+                        await client.sign_in(password=password)
+                    else:
+                        raise
+            elif password:
+                # Telegram has not accepted a code yet, so a password alone
+                # cannot complete a first login. Name the missing step instead
+                # of letting the provider return an opaque refusal.
+                raise TelegramUserError("TELEGRAM_USER_CODE_REQUIRED", "请输入验证码")
             else:
                 await client.sign_in(
                     phone=challenge.phone,
-                    code=(code or "").strip(),
+                    code="",
                     phone_code_hash=challenge.phone_code_hash,
                 )
             identity = await _identity_of(client)
@@ -652,6 +684,10 @@ _ERROR_BY_NAME: dict[str, tuple[str, str]] = {
     "PhoneCodeInvalidError": (
         "TELEGRAM_USER_CODE_INVALID",
         "验证码不正确，请重新输入",
+    ),
+    "PhoneCodeEmptyError": (
+        "TELEGRAM_USER_CODE_REQUIRED",
+        "请输入验证码",
     ),
     "PhoneCodeExpiredError": (
         "TELEGRAM_USER_CODE_EXPIRED",

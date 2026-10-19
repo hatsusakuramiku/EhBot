@@ -906,7 +906,6 @@ def test_the_torrent_client_is_stored_without_echoing_the_password(
                 "username": "admin",
                 "password": "hunter2",
                 "category": "manga",
-                "keep_seeding": True,
             },
             headers={CSRF_HEADER: csrf},
         )

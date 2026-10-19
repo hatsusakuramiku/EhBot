@@ -74,6 +74,10 @@ class QueueControl:
             ).fetchone()
             if saved is None or saved[0] in {"COMPLETED", "FAILED"}:
                 return
+            # EhBot no longer owns an external seed. Drop any stale handle as
+            # part of finishing the command so it can never block a later one.
+            connection.execute("DELETE FROM queue_remote_resources WHERE task_id = ?",
+                               (operation["task_id"],))
             if operation["action"] == "remove":
                 # Business rows are already gone. The independent reservation
                 # remains until every sibling stop and file cleanup completes.
@@ -136,63 +140,57 @@ class QueueControl:
                      replacement_details is not None, operation["candidate_id"]),
                 )
                 return
-            if action == "stop-seeding":
+            if current["state"] != "STOPPING":
+                raise DownloadError("STOP_STATE_CHANGED", "停止意图的状态已改变，不能启动新来源")
+            recovery_exhausted = bool(json.loads(operation['params_json']).get('recovery_exhausted')) and action == 'restart'
+            if recovery_exhausted:
+                connection.execute("UPDATE queue_operations SET status = 'COMPLETED' WHERE operation_id = ?",
+                                   (operation['operation_id'],))
+            connection.execute(
+                "UPDATE download_jobs SET state = ?, lease_owner = NULL, lease_expires_at = NULL, "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                ('FAILED' if recovery_exhausted else 'CANCELLED', operation["legacy_job_id"]),
+            )
+            if recovery_exhausted:
+                connection.execute("UPDATE download_jobs SET "
+                    "error_code = 'WORKER_RECOVERY_EXHAUSTED', error_message = '任务多次执行中断，请核对原因后手动重试' "
+                    "WHERE id = ?", (operation['legacy_job_id'],))
+                connection.execute("UPDATE candidates SET status = 'FAILED' WHERE id = ? AND status = 'PROCESSING'",
+                                   (operation['candidate_id'],))
+            elif action in {"retry", "restart"}:
                 connection.execute(
-                    "UPDATE download_jobs SET details_json = json_set(details_json, '$.seeding', json('false')), "
-                    "updated_at = CURRENT_TIMESTAMP WHERE id = ?", (operation["legacy_job_id"],),
+                    "UPDATE download_jobs SET state = 'PENDING', details_json = '{}', error_code = NULL, "
+                    "error_message = NULL, retry_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (operation["legacy_job_id"],),
                 )
-            else:
-                if current["state"] != "STOPPING":
-                    raise DownloadError("STOP_STATE_CHANGED", "停止意图的状态已改变，不能启动新来源")
-                recovery_exhausted = bool(json.loads(operation['params_json']).get('recovery_exhausted')) and action == 'restart'
-                if recovery_exhausted:
-                    connection.execute("UPDATE queue_operations SET status = 'COMPLETED' WHERE operation_id = ?",
-                                       (operation['operation_id'],))
+            elif action == "switch-source":
+                provider = json.loads(operation["params_json"])["provider"]
+                if connection.execute("SELECT 1 FROM candidate_approvals WHERE candidate_id = ?",
+                                      (operation["candidate_id"],)).fetchone() is None:
+                    raise DownloadError("CANDIDATE_NOT_DOWNLOADABLE", "没有有效审批事实，不能切源")
+                key = f"{provider.lower()}:{operation['candidate_id']}"
                 connection.execute(
-                    "UPDATE download_jobs SET state = ?, lease_owner = NULL, lease_expires_at = NULL, "
-                    "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    ('FAILED' if recovery_exhausted else 'CANCELLED', operation["legacy_job_id"]),
+                    "INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state, details_json) "
+                    "VALUES (?, ?, ?, 'PENDING', '{}') ON CONFLICT(idempotency_key) DO UPDATE SET "
+                    "state = 'PENDING', details_json = '{}', error_code = NULL, error_message = NULL, "
+                    "lease_owner = NULL, lease_expires_at = NULL, retry_at = NULL, updated_at = CURRENT_TIMESTAMP",
+                    (operation["candidate_id"], key, provider),
                 )
-                if recovery_exhausted:
-                    connection.execute("UPDATE download_jobs SET "
-                        "error_code = 'WORKER_RECOVERY_EXHAUSTED', error_message = '任务多次执行中断，请核对原因后手动重试' "
-                        "WHERE id = ?", (operation['legacy_job_id'],))
-                    connection.execute("UPDATE candidates SET status = 'FAILED' WHERE id = ? AND status = 'PROCESSING'",
-                                       (operation['candidate_id'],))
-                elif action in {"retry", "restart"}:
-                    connection.execute(
-                        "UPDATE download_jobs SET state = 'PENDING', details_json = '{}', error_code = NULL, "
-                        "error_message = NULL, retry_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                        (operation["legacy_job_id"],),
-                    )
-                elif action == "switch-source":
-                    provider = json.loads(operation["params_json"])["provider"]
-                    if connection.execute("SELECT 1 FROM candidate_approvals WHERE candidate_id = ?",
-                                          (operation["candidate_id"],)).fetchone() is None:
-                        raise DownloadError("CANDIDATE_NOT_DOWNLOADABLE", "没有有效审批事实，不能切源")
-                    key = f"{provider.lower()}:{operation['candidate_id']}"
-                    connection.execute(
-                        "INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state, details_json) "
-                        "VALUES (?, ?, ?, 'PENDING', '{}') ON CONFLICT(idempotency_key) DO UPDATE SET "
-                        "state = 'PENDING', details_json = '{}', error_code = NULL, error_message = NULL, "
-                        "lease_owner = NULL, lease_expires_at = NULL, retry_at = NULL, updated_at = CURRENT_TIMESTAMP",
-                        (operation["candidate_id"], key, provider),
-                    )
-                if action in {"retry", "restart", "switch-source"} and not recovery_exhausted:
-                    params = json.loads(operation["params_json"])
-                    previous = connection.execute("SELECT pack_requested FROM queue_pack_intents WHERE task_id = ?",
-                                                  (operation["task_id"],)).fetchone()
-                    requested = params.get("pack_requested", bool(previous[0]) if previous else False)
-                    successor_id = operation["legacy_job_id"] if action != "switch-source" else connection.execute(
-                        "SELECT id FROM download_jobs WHERE idempotency_key = ?", (key,)).fetchone()[0]
-                    connection.execute("UPDATE queue_pack_intents SET pack_requested = ? WHERE task_id = "
-                        "(SELECT task_id FROM download_jobs WHERE id = ?)", (int(bool(requested)), successor_id))
-                if action in {"retry", "restart", "switch-source"} and not recovery_exhausted:
-                    connection.execute(
-                        "UPDATE candidates SET status = 'APPROVED', filter_reason = '', updated_at = CURRENT_TIMESTAMP "
-                        "WHERE id = ? AND status IN ('FAILED', 'PROCESSING', 'NEEDS_INFO')",
-                        (operation["candidate_id"],),
-                    )
+            if action in {"retry", "restart", "switch-source"} and not recovery_exhausted:
+                params = json.loads(operation["params_json"])
+                previous = connection.execute("SELECT pack_requested FROM queue_pack_intents WHERE task_id = ?",
+                                              (operation["task_id"],)).fetchone()
+                requested = params.get("pack_requested", bool(previous[0]) if previous else False)
+                successor_id = operation["legacy_job_id"] if action != "switch-source" else connection.execute(
+                    "SELECT id FROM download_jobs WHERE idempotency_key = ?", (key,)).fetchone()[0]
+                connection.execute("UPDATE queue_pack_intents SET pack_requested = ? WHERE task_id = "
+                    "(SELECT task_id FROM download_jobs WHERE id = ?)", (int(bool(requested)), successor_id))
+            if action in {"retry", "restart", "switch-source"} and not recovery_exhausted:
+                connection.execute(
+                    "UPDATE candidates SET status = 'APPROVED', filter_reason = '', updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ? AND status IN ('FAILED', 'PROCESSING', 'NEEDS_INFO')",
+                    (operation["candidate_id"],),
+                )
             connection.execute(
                 "UPDATE queue_operations SET status = 'COMPLETED', error_code = NULL, updated_at = CURRENT_TIMESTAMP "
                 "WHERE operation_id = ?", (operation["operation_id"],),
@@ -399,14 +397,6 @@ class QueueControl:
                 ).fetchone() is None:
                     raise DownloadError("CANDIDATE_NOT_DOWNLOADABLE", "没有有效审批事实，不能重试下载")
                 target = "CONVERSION_PENDING" if provider == "CONVERSION" else "PENDING"
-                # A saved torrent handle may still refer to an external transfer.
-                # P3 reconciles and stops it before retry becomes claimable.
-                if provider == "EH_TORRENT" and (json.loads(details_json or "{}").get("hash") or connection.execute(
-                    "SELECT 1 FROM queue_remote_resources WHERE task_id = ? AND status <> 'STOP_CONFIRMED'",
-                    (current["task_id"],),
-                ).fetchone() is not None):
-                    operation_id = self._operation(connection, job_id, action, current, params)
-                    target = "STOPPING"
                 if provider in {"TELEGRAM", "TELEGRAM_USER"}:
                     details = json.loads(details_json or "{}")
                     details = {key: value for key, value in details.items()
@@ -441,41 +431,35 @@ class QueueControl:
                     "UPDATE candidates SET status = 'APPROVED', filter_reason = '', updated_at = CURRENT_TIMESTAMP "
                     "WHERE id = ? AND status IN ('FAILED', 'PROCESSING', 'NEEDS_INFO')", (candidate_id,),
                 )
-        elif action in {"cancel", "switch-source", "stop-seeding"}:
+        elif action in {"cancel", "switch-source"}:
             if action == 'switch-source' and provider == 'CONVERSION':
                 raise DownloadError('PROVIDER_UNSUPPORTED', '打包任务不能切换下载来源')
-            if action == "stop-seeding":
-                if provider != "EH_TORRENT" or state != "COMPLETED":
-                    raise DownloadError("JOB_NOT_SEEDING", "只有已完成的种子任务可以停止做种")
+            if action == "cancel" and state == "STOPPING":
+                replacement = connection.execute(
+                    "SELECT operation_id FROM queue_operations WHERE task_id = ? "
+                    "AND action = 'replace-account' AND status NOT IN ('COMPLETED', 'FAILED')",
+                    (current["task_id"],),
+                ).fetchone()
+                if replacement is not None:
+                    connection.execute("UPDATE queue_operations SET action = 'cancel', params_json = '{}' "
+                                       "WHERE operation_id = ?", replacement)
+                    connection.execute("UPDATE queue_tasks SET revision = revision + 1 WHERE task_id = ?", (current["task_id"],))
+                    return {"job_id": job_id, "action": action, **task_snapshot(connection, job_id), "operation_id": replacement[0]}
+            if state in {"COMPLETED", "CONVERSION_COMPLETED"}:
+                raise DownloadError("JOB_ALREADY_COMPLETED", "已完成的任务无法取消或切源")
+            if state in {"CANCELLED", "STOPPING"}:
+                raise DownloadError("JOB_NOT_CANCELLABLE", "任务已取消或正在停止")
+            if action == "switch-source" and params.get("provider") not in {"TELEGRAPH", "EXHENTAI"}:
+                raise DownloadError("PROVIDER_UNSUPPORTED", "不支持切换到此下载来源")
+            # Queued work has no running execution to stop. All other work
+            # keeps the slot until the operation processor confirms cleanup.
+            immediate = action == "cancel" and state in {"PENDING", "PAUSED", "CONVERSION_PENDING"}
+            if not immediate:
                 operation_id = self._operation(connection, job_id, action, current, params)
-                connection.execute("UPDATE queue_tasks SET revision = revision + 1 WHERE task_id = ?", (current["task_id"],))
-            else:
-                if action == "cancel" and state == "STOPPING":
-                    replacement = connection.execute(
-                        "SELECT operation_id FROM queue_operations WHERE task_id = ? "
-                        "AND action = 'replace-account' AND status NOT IN ('COMPLETED', 'FAILED')",
-                        (current["task_id"],),
-                    ).fetchone()
-                    if replacement is not None:
-                        connection.execute("UPDATE queue_operations SET action = 'cancel', params_json = '{}' "
-                                           "WHERE operation_id = ?", replacement)
-                        connection.execute("UPDATE queue_tasks SET revision = revision + 1 WHERE task_id = ?", (current["task_id"],))
-                        return {"job_id": job_id, "action": action, **task_snapshot(connection, job_id), "operation_id": replacement[0]}
-                if state in {"COMPLETED", "CONVERSION_COMPLETED"}:
-                    raise DownloadError("JOB_ALREADY_COMPLETED", "已完成的任务无法取消或切源")
-                if state in {"CANCELLED", "STOPPING"}:
-                    raise DownloadError("JOB_NOT_CANCELLABLE", "任务已取消或正在停止")
-                if action == "switch-source" and params.get("provider") not in {"TELEGRAPH", "EXHENTAI"}:
-                    raise DownloadError("PROVIDER_UNSUPPORTED", "不支持切换到此下载来源")
-                # Queued work has no running execution to stop. All other work
-                # keeps the slot until the operation processor confirms cleanup.
-                immediate = action == "cancel" and state in {"PENDING", "PAUSED", "CONVERSION_PENDING"}
-                if not immediate:
-                    operation_id = self._operation(connection, job_id, action, current, params)
-                connection.execute(
-                    "UPDATE download_jobs SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    ("CANCELLED" if immediate else "STOPPING", job_id),
-                )
+            connection.execute(
+                "UPDATE download_jobs SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                ("CANCELLED" if immediate else "STOPPING", job_id),
+            )
         else:
             raise DownloadError("ACTION_UNKNOWN", "未知任务命令")
         result = {"job_id": job_id, "action": action, **task_snapshot(connection, job_id)}
