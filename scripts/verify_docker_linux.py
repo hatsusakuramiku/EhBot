@@ -17,6 +17,7 @@ Each check prints `PASS` or `FAIL`; the exit code is non-zero on any failure.
 from __future__ import annotations
 
 import argparse
+import shlex
 import shutil
 import subprocess
 import sys
@@ -147,12 +148,32 @@ print("FAIL the offline install unexpectedly succeeded")
 sys.exit(1)
 """
 
-SUITE_COMMAND = (
+SUITE_PREAMBLE = (
     "set -e; cp -r /repo /tmp/checkout; cd /tmp/checkout; "
     "pip install --quiet --disable-pip-version-check uv; "
     "uv sync --frozen --all-groups; "
     "uv run --no-sync python -m pytest"
 )
+
+
+def suite_command(extra: str = "") -> str:
+    """The container's pytest command, optionally narrowed to given paths.
+
+    A full suite is ~71 minutes on Linux (4266 s in the R99 run), which is far
+    too slow to sit inside an edit loop. `--pytest-args` reuses the same
+    checkout/sync preamble with only the paths the current phase touched, so a
+    phase can be verified on the platform the container actually runs on without
+    paying for the whole sweep.
+
+    The extra arguments are shell-quoted: they arrive from the operator's own
+    command line and are pasted into `bash -lc`.
+    """
+    tokens = shlex.split(extra)
+    quoted = " ".join(shlex.quote(token) for token in tokens)
+    return f"{SUITE_PREAMBLE} {quoted}".rstrip()
+
+
+SUITE_COMMAND = suite_command()
 
 
 def _run(arguments: list[str], *, title: str) -> bool:
@@ -218,6 +239,16 @@ def main() -> int:
         help="Also run the full pytest suite on Linux.",
     )
     parser.add_argument(
+        "--pytest-args",
+        default="",
+        metavar="ARGS",
+        help=(
+            "Run only these pytest paths/arguments on Linux instead of the full "
+            "suite, e.g. --pytest-args \"tests/integration/test_downloads.py\". "
+            "Same checkout and sync preamble; for a phase-sized regression."
+        ),
+    )
+    parser.add_argument(
         "--build",
         action="store_true",
         help="Also build the application image and pre-seed 7-Zip in it.",
@@ -254,8 +285,14 @@ def main() -> int:
             (title, _run(_container(OFFLINE_SCRIPT, network="none"), title=title))
         )
 
-    if arguments.suite:
-        title = "full pytest suite on Linux"
+    if arguments.suite or arguments.pytest_args.strip():
+        targeted = bool(arguments.pytest_args.strip())
+        command = suite_command(arguments.pytest_args) if targeted else SUITE_COMMAND
+        title = (
+            "targeted pytest on Linux :: " + arguments.pytest_args.strip()
+            if targeted
+            else "full pytest suite on Linux"
+        )
         results.append(
             (
                 title,
@@ -269,7 +306,7 @@ def main() -> int:
                         PYTHON_IMAGE,
                         "bash",
                         "-lc",
-                        SUITE_COMMAND,
+                        command,
                     ],
                     title=title,
                 ),

@@ -133,7 +133,9 @@
           </tr>
         {% endfor %}
       {% endcall %}
-      {{ ui.pagination(2, 20, 137) }}
+      {{ ui.pagination(2, 20, 137, prev_href="?page=1", next_href="?page=3",
+                       size_options=[20, 50, 100],
+                       size_hrefs={20: "?page_size=20", 50: "?page_size=50", 100: "?page_size=100"}) }}
       {% call ui.bulk_toolbar(2, 6, "个候选") %}
         <button class="ui-btn" data-size="sm" data-variant="primary" type="button">批量通过</button>
         <button class="ui-btn" data-size="sm" type="button">批量重试</button>

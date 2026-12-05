@@ -76,7 +76,7 @@ python -m uv sync
 python -m uv run uvicorn app.main:app --reload
 ```
 
-访问 `http://127.0.0.1:8000`。存活与就绪检查分别为 `/healthz` 与 `/readyz`。
+访问 `http://127.0.0.1:8000`。存活与就绪检查分别为 `/healthz` 与 `/readyz`；容器健康检查探的是 `/readyz`，所以数据目录变成只读这类「进程活着但什么都做不了」的情况会显示为 unhealthy。
 
 ### 升级
 

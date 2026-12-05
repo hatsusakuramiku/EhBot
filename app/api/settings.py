@@ -1110,8 +1110,14 @@ async def put_parse_rules(request: Request) -> dict:
 
 
 @router.post("/settings/parse/reset")
-async def reset_parse_rules(request: Request) -> dict:
-    """Apply one versioned preference command and return its fixed receipt."""
+async def api_reset_parse_rules(request: Request) -> dict:
+    """Apply one versioned preference command and return its fixed receipt.
+
+    Prefixed `api_` for the R57 reason: the page handler of the same name is
+    registered later, and `url_for` returns the *first* route under a name, so a
+    shared name silently steals the settings form's action and posts form data
+    at this JSON endpoint.
+    """
     return await _preference_command(request, 'parse-reset')
 
 
@@ -1346,7 +1352,8 @@ async def post_ai_provider(request: Request) -> dict:
 
 
 @router.delete("/settings/ai/providers/{provider_id}")
-async def delete_ai_provider(provider_id: int, request: Request) -> dict:
+async def api_delete_ai_provider(provider_id: int, request: Request) -> dict:
+    """Prefixed `api_` so the page's delete form keeps the bare name (R57)."""
     await deps.require_session(request)
     deps.require_csrf(request)
     return await _ai_provider_command(request, 'delete', provider_id=provider_id)

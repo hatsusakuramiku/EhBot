@@ -231,9 +231,12 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 
 **P12 / R99 remains the last accepted baseline on Windows and real Linux/Docker.** Version `0.3.0rc14`; schema `039`; 027–039 frozen. Final Linux run: **3/3 stages PASS, exit 0** — managed 7-Zip 15/15, offline fail-closed, full suite **3093 passed in 4266.07s, 0 failed / 0 error**. The pre-fix Linux census was 3090 passed / 3 failed; all three were test-contract/isolation issues and were repaired without product changes. POSIX guardian/cancellation passed directly on Linux (7 passed). No push, release, deployment or real supplier/database operation.
 
+**R102 is the first phase of the modernization program in `MODERNIZATION_ROADMAP.md` (R102–R110).** It repaired the defects every later phase would otherwise have to re-measure: two settings forms posting at JSON handlers, a live-log badge that never updated, two unloaded assets, four classes the stylesheet never defined, two controls that looked operable and were not, a health probe that could not fail, and a version number nothing outside the process could read. No migration; version stays `0.3.0rc14`, schema `041`.
+
 | 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
 |------|------------|--------|------|------|
 | R98 / P11 | 0.3.0rc14 / 2026-10-16 | Bounded approval rotation, thumbnail PENDING race fix, lock-free ComicInfo preparation, fair metadata synchronization | 131 focused tests passed | `progress.md` R98, `P11_REMAINING_DEFECTS_AUDIT.md` |
 | R99 / P12 | 0.3.0rc14 / 2026-10-17 | Real Linux/Docker final acceptance: toolchain, offline fail-closed, POSIX guardian/cancellation, full suite | 3093 passed / 0 failed on Linux; 3093 / 0 on Windows | `progress.md` R99, `P12_ACCEPTANCE_AUDIT.md` |
 | R100 | 0.3.0rc14 / 2026-10-17 | External qBittorrent owns seeds; local-only cancel/retry/switch/remove, reusable existing seeds, delivered jobs leave the active queue, remove keep-seeding/stop-seeding, migration 040 | 16 related files / 257 collected; targeted pass, no full suite | `progress.md` R100, `TORRENT_REMOTE_LIFECYCLE_PROPOSAL.md` |
 | R101 | 0.3.0rc14 / 2026-10-18 | Configurable EH-torrent concurrency (default 3, 1–16), per-hash force-start for new qB additions, stalled job no longer blocks later torrents, migration 041 | targeted queue/torrent/settings/migration pass | `progress.md` R101, `TORRENT_CONCURRENCY_PROPOSAL.md` |
+| R102 | 0.3.0rc14 / 2026-12-05 | 修复与护栏：路由名冲突、日志徽章类名、两个死资产、四个未定义类、排序/分页死控件、compose 探针改 `/readyz`、`/api/v1/meta` 版本与 schema、`uv.lock` 漂移、`verify_docker_linux.py --pytest-args` | Windows 42 passed；Linux 容器 53 passed | `progress.md` R102 |

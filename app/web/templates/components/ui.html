@@ -127,19 +127,26 @@
   {{- ("ascending" if direction == "asc" else "descending") if sort == key else "none" -}}
 {%- endmacro %}
 
-{% macro sort_button(label, key, sort=None, direction="asc", numeric=false) -%}
-  {#- The control is a button inside the header cell, not a handler on the cell
-      itself: a keyboard user needs a real focusable target. The cell carries the
-      state, the button carries the label and the arrow. -#}
+{% macro sort_link(label, key, sort=None, direction="asc", href=None) -%}
+  {#- A sort header is a LINK, not a button. It used to be `<button
+      data-sort-key>` with no listener anywhere: an operator saw a control,
+      pressed it, and nothing happened. A link works with JavaScript off, can be
+      copied, and needs no client code -- the page already reads `?sort=` and
+      `?dir=` from the query string.
+
+      Without a target this renders the plain label: a column nobody can sort
+      must not wear a control that only looks like one. -#}
+  {%- if href -%}
   {%- set is_sorted = (sort == key) -%}
-  <button class="ui-sort" type="button" data-sort-key="{{ key }}">
+  <a class="ui-sort" href="{{ href }}" data-sort-key="{{ key }}">
     <span>{{ label }}</span>
     <span class="ui-sort-arrow" aria-hidden="true">{% if is_sorted %}{{ "▲" if direction == "asc" else "▼" }}{% else %}⇅{% endif %}</span>
-  </button>
+  </a>
+  {%- else -%}{{ label }}{%- endif -%}
 {%- endmacro %}
 
 {% macro table(columns, caption=None, sort=None, direction="asc") -%}
-  {#- `columns` is a list of {key, label, numeric?, sortable?} dicts. The body
+  {#- `columns` is a list of {key, label, numeric?, sort_href?} dicts. The body
       comes from the caller so a page keeps full control of its cells; only the
       chrome is shared. Each cell should carry `data-label` so the phone layout
       can drop the header row without the values becoming anonymous. -#}
@@ -150,9 +157,8 @@
         <tr>
           {% for column in columns %}
             <th scope="col" {% if column.numeric %}data-numeric="true"{% endif %}
-                {% if column.sortable %}aria-sort="{{ sort_state(column.key, sort, direction) }}"{% endif %}>
-              {% if column.sortable %}{{ sort_button(column.label, column.key, sort, direction, column.numeric) }}
-              {% else %}{{ column.label }}{% endif %}
+                {% if column.sort_href %}aria-sort="{{ sort_state(column.key, sort, direction) }}"{% endif %}>
+              {{ sort_link(column.label, column.key, sort, direction, column.sort_href) }}
             </th>
           {% endfor %}
         </tr>
@@ -163,33 +169,26 @@
 {%- endmacro %}
 
 {% macro pagination(page, page_size, total, prev_href=None, next_href=None, size_options=None, size_hrefs=None, size_fields=None) -%}
-  {#- Two shapes, one component. Given hrefs the arrows are anchors, which is
-      what a server-rendered list wants: paging then survives JavaScript being
-      off, and the URL stays the thing that describes the page. Without them
-      they are buttons carrying `data-page` for a list whose paging is
-      client-side. A caller that has a URL should pass it. -#}
+  {#- One shape: the arrows are anchors. Paging then survives JavaScript being
+      off, and the URL stays the thing that describes the page. The earlier
+      `data-page` button variant was for a client-side list that never existed --
+      nothing listened for it -- so a caller without hrefs now gets the same
+      disabled buttons a caller at the first or last page gets. -#}
   {%- set last = ((total - 1) // page_size + 1) if total > 0 else 1 -%}
   <nav class="ui-pagination" aria-label="分页">
     <span>共 {{ total }} 条，第 {{ page }} / {{ last }} 页</span>
     <span class="ui-pagination-pages">
-      {% if prev_href or next_href %}
-        {#- A disabled anchor does not exist, so the unavailable direction is
-            rendered as a disabled button rather than a link to nowhere. -#}
-        {% if page > 1 and prev_href %}
-          <a class="ui-btn" data-size="sm" href="{{ prev_href }}" rel="prev">上一页</a>
-        {% else %}
-          <button class="ui-btn" data-size="sm" type="button" disabled>上一页</button>
-        {% endif %}
-        {% if page < last and next_href %}
-          <a class="ui-btn" data-size="sm" href="{{ next_href }}" rel="next">下一页</a>
-        {% else %}
-          <button class="ui-btn" data-size="sm" type="button" disabled>下一页</button>
-        {% endif %}
+      {#- A disabled anchor does not exist, so the unavailable direction is
+          rendered as a disabled button rather than a link to nowhere. -#}
+      {% if page > 1 and prev_href %}
+        <a class="ui-btn" data-size="sm" href="{{ prev_href }}" rel="prev">上一页</a>
       {% else %}
-        <button class="ui-btn" data-size="sm" type="button" data-page="{{ page - 1 }}"
-                {% if page <= 1 %}disabled{% endif %}>上一页</button>
-        <button class="ui-btn" data-size="sm" type="button" data-page="{{ page + 1 }}"
-                {% if page >= last %}disabled{% endif %}>下一页</button>
+        <button class="ui-btn" data-size="sm" type="button" disabled>上一页</button>
+      {% endif %}
+      {% if page < last and next_href %}
+        <a class="ui-btn" data-size="sm" href="{{ next_href }}" rel="next">下一页</a>
+      {% else %}
+        <button class="ui-btn" data-size="sm" type="button" disabled>下一页</button>
       {% endif %}
     </span>
     {% if size_options %}
@@ -197,7 +196,7 @@
         arrows are anchors. The current size is a disabled button so it reads as
         "you are here" without being clickable. -#}
     <span class="ui-pagination-sizes">
-      <span class="ui-hint" style="margin: 0">每页</span>
+      <span class="ui-hint">每页</span>
       {% for size in size_options %}
         {% if size == page_size %}
         <button class="ui-btn" data-size="sm" type="button" disabled>{{ size }}</button>

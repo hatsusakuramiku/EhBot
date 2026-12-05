@@ -63,7 +63,7 @@
     if (!template) return null;
     var row = template.cloneNode(true);
 
-    var badge = row.querySelector(".ui-badge");
+    var badge = row.querySelector(".badge");
     if (badge) {
       setText(badge, entry.level.label);
       badge.setAttribute("data-tone", entry.level.tone);

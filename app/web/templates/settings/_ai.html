@@ -147,7 +147,7 @@
   <form data-ai-provider-command data-settings-action="ai-provider-create" {% if ai_provider_draft and not ai_provider_draft['values'].get('provider_id') %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_ai_provider') }}">
     {{ ai_provider_command_fields() }}
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="ui-grid" style="display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr))">
+    <div class="ui-grid">
       <div class="ui-field">
         <label for="ai-name">名称</label>
         <input class="ui-input" id="ai-name" name="name" value="{{ provider_draft_value('', 'name', '') }}" required maxlength="80" placeholder="例如 OpenAI 主力">
@@ -178,7 +178,7 @@
                value="{{ provider_draft_value('', 'max_retries', defaults.max_retries) }}">
       </div>
     </div>
-    <div class="ui-grid" style="display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); margin-top: var(--s-3)">
+    <div class="ui-grid" data-width="wide" data-space="top">
       <div class="ui-field">
         <label for="ai-headers">自定义请求头（JSON，可留空）</label>
         <textarea class="ui-input" id="ai-headers" name="custom_headers" rows="3"
@@ -264,7 +264,7 @@
               {{ ai_provider_command_fields(provider) }}
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="provider_id" value="{{ provider.provider_id }}">
-              <div class="ui-grid" style="display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr))">
+              <div class="ui-grid">
                 <div class="ui-field">
                   <label for="ai-name-{{ provider.provider_id }}">名称</label>
                   <input class="ui-input" id="ai-name-{{ provider.provider_id }}" name="name" value="{{ provider_draft_value(provider.provider_id, 'name', provider.name) }}" required maxlength="80">
@@ -294,7 +294,7 @@
                          value="{{ provider_draft_value(provider.provider_id, 'max_retries', provider.max_retries) }}">
                 </div>
               </div>
-              <div class="ui-grid" style="display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); margin-top: var(--s-3)">
+              <div class="ui-grid" data-width="wide" data-space="top">
                 <div class="ui-field">
                   <label for="ai-headers-{{ provider.provider_id }}">自定义请求头（JSON）</label>
                   <textarea class="ui-input" id="ai-headers-{{ provider.provider_id }}" name="custom_headers" rows="3">{{ provider_draft_value(provider.provider_id, 'custom_headers', provider.custom_headers) }}</textarea>

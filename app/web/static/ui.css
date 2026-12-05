@@ -282,6 +282,66 @@ canvas {
 }
 
 /* --------------------------------------------------------------------------
+   1c. Layout helpers
+   -------------------------------------------------------------------------- */
+
+/* Five classes that templates were already writing and the stylesheet had never
+   defined -- they rendered as unstyled containers, so every call site carried
+   its own `style=` to get the layout back. Defining them here is what lets the
+   inline styles go; R105 replaces the remaining ad-hoc ones wholesale. */
+
+/* A responsive field grid. `data-width="wide"` raises the minimum track for the
+   forms whose fields carry long placeholders (an API base URL, a model name).
+   `data-space="top"` is the one margin that was repeated inline; it is an
+   attribute rather than a `.ui-grid--spaced` class so it stacks with `data-width`
+   without inventing a second naming axis. */
+.ui-grid {
+  display: grid;
+  gap: var(--s-3);
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+}
+.ui-grid[data-width="wide"] {
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+}
+.ui-grid[data-space="top"] {
+  margin-block-start: var(--s-3);
+}
+
+/* One horizontal line of controls: an input that takes the room, then its
+   buttons. `min-width: 0` is required -- a flex item's automatic minimum is its
+   content width, which is how a long value used to push the row past its panel. */
+.ui-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.ui-row > .ui-input,
+.ui-row > .ui-select {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+/* A vertical group of related lines (one operation and its retry button). The
+   sibling margin keeps two groups in the same panel from running together. */
+.ui-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.ui-stack + .ui-stack {
+  margin-block-start: var(--s-3);
+}
+
+/* The page-size links at the right of a paginator. */
+.ui-pagination-sizes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+/* --------------------------------------------------------------------------
    2. Accessibility primitives
    -------------------------------------------------------------------------- */
 
@@ -980,8 +1040,9 @@ canvas {
 .ui-table-primary { color: var(--t-ink); font-weight: 600; }
 .ui-table-secondary { display: block; margin-top: 2px; color: var(--t-ink-muted); font-size: var(--font-small); }
 
-/* The sort control is a button inside the header cell, not a click handler on
-   the cell: a keyboard user needs a real focusable target. */
+/* The sort control is a link inside the header cell, not a click handler on the
+   cell: a keyboard user needs a real focusable target, and a link keeps working
+   with JavaScript off. */
 .ui-sort {
   display: inline-flex;
   align-items: center;
@@ -993,6 +1054,7 @@ canvas {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+  text-decoration: none;
 }
 .ui-sort:hover { color: var(--t-ink); }
 .ui-sort-arrow { font-size: 10px; opacity: .45; }

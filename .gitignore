@@ -18,3 +18,8 @@ __pycache__/
 # Local build output, test reports and reproduction scripts
 build/
 /.scratch/
+
+# pytest falls back to a cwd-relative `pytest-of-<user>/` numbered directory when
+# the system TEMP cannot be written (a locked-down Windows host does exactly
+# that); it is a temporary artifact, never part of the tree.
+/pytest-of-*/

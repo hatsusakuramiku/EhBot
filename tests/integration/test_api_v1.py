@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -127,6 +128,36 @@ class TestMetaEndpoint:
         assert statuses["download"]["WAITING_TORRENT"]["label"] == "等待做种"
         assert statuses["download"]["WAITING_TORRENT"]["live"] is True
         assert statuses["download"]["COMPLETED"]["tone"] == "success"
+
+    def test_reports_the_build_and_the_schema_it_is_running(
+        self, tmp_path: Path
+    ) -> None:
+        """`/meta` is the only place a deployment can be identified from outside.
+
+        The image installs with `--no-install-project`, so no `ehbot`
+        distribution metadata exists inside it, and the schema version used to
+        live only inside the database file. Both numbers are read from the
+        artefact that actually exists -- `pyproject.toml` and
+        `schema_migrations` -- so neither can drift into a constant somebody
+        forgot to bump. The expectations are computed the same way, which is what
+        keeps this test true after the next migration.
+        """
+        settings = make_settings(tmp_path)
+        with TestClient(create_app(settings)) as client:
+            log_in(client, settings)
+            version = client.get("/api/v1/meta").json()["version"]
+
+        root = Path(__file__).resolve().parents[2]
+        expected_app = re.search(
+            r'^version\s*=\s*"([^"]+)"',
+            (root / "pyproject.toml").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        ).group(1)
+        expected_schema = max(
+            int(path.name.split("_", 1)[0])
+            for path in (root / "app" / "db" / "migrations").glob("*.sql")
+        )
+        assert version == {"app": expected_app, "schema": expected_schema}
 
     def test_reports_feature_switches_and_polling_hints(
         self, tmp_path: Path

@@ -1287,6 +1287,22 @@ class Database:
             return False
         return await asyncio.to_thread(self._check_writable_sync)
 
+    async def schema_version(self) -> int:
+        """The highest applied migration, or 0 before the first one.
+
+        `schema_migrations` is the only record of what a database file has
+        actually run, which is what a support question needs: the code version
+        says what was shipped, this says what the file has seen.
+        """
+        return await asyncio.to_thread(self._schema_version_sync)
+
+    def _schema_version_sync(self) -> int:
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations"
+            ).fetchone()
+        return int(row[0]) if row is not None else 0
+
     def _check_writable_sync(self) -> bool:
         try:
             with self.connection() as connection:

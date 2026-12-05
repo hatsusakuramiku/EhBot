@@ -34,6 +34,7 @@ from app.api.status import (
     INGEST_OPERATION_STATUS,
     PROVIDER_STATUS,
 )
+from app.version import app_version
 
 
 router = APIRouter(prefix="/api/v1", tags=["api"])
@@ -76,7 +77,16 @@ async def api_meta(request: Request) -> dict:
     await deps.require_session(request)
     settings = request.app.state.settings
     system = await request.app.state.system_settings_service.snapshot()
+    database = deps.database(request)
     return {
+        # What this process is actually running. Both numbers used to be
+        # unknowable from outside: the image ships no distribution metadata for
+        # `ehbot`, and the schema version only existed inside the database file.
+        # A deployment that cannot say which build it is cannot be supported.
+        "version": {
+            "app": app_version(),
+            "schema": await database.schema_version(),
+        },
         "statuses": {
             "ingest_operation": {
                 code: view.to_payload() for code, view in INGEST_OPERATION_STATUS.items()

@@ -83,11 +83,11 @@ PROVIDERS: tuple[str, ...] = (
 
 TABLE_COLUMNS: tuple[dict[str, Any], ...] = (
     {"key": "select", "label": "选择"},
-    {"key": "title", "label": "标题", "sortable": True},
-    {"key": "status", "label": "状态", "sortable": True},
+    {"key": "title", "label": "标题", "sort_href": "?sort=title&dir=asc"},
+    {"key": "status", "label": "状态", "sort_href": "?sort=status&dir=asc"},
     {"key": "provider", "label": "来源"},
-    {"key": "pages", "label": "页数", "numeric": True, "sortable": True},
-    {"key": "updated", "label": "更新时间", "sortable": True},
+    {"key": "pages", "label": "页数", "numeric": True, "sort_href": "?sort=pages&dir=desc"},
+    {"key": "updated", "label": "更新时间", "sort_href": "?sort=updated&dir=desc"},
 )
 
 
