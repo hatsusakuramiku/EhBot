@@ -309,6 +309,32 @@ async def switch_download_source(
     )
 
 
+@router.post("/activity/jobs/{job_id}/confirm-pages")
+async def activity_job_confirm_pages(
+    request: Request,
+    job_id: int,
+    csrf_token: str = Form(),
+    confirm: str = Form(),
+    return_to: str | None = Form(None),
+):
+    """Answer the preview-page count question (R104).
+
+    One button carries both numbers as `found:expected` because the row lives
+    inside the page's batch form: a second hidden field per row would collide
+    with its neighbours, and HTML does not nest forms.
+    """
+    found, _, expected = confirm.partition(":")
+    return await _job_action(
+        request,
+        csrf_token,
+        "confirm-pages",
+        job_id,
+        return_to,
+        found=found,
+        expected=expected,
+    )
+
+
 @router.post("/activity/jobs/{job_id}/{action}")
 async def activity_job_action(
     request: Request,

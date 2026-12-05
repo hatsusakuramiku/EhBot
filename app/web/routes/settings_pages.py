@@ -826,6 +826,14 @@ def _move_priority(order: str, move: str) -> str:
     return ",".join(codes)
 
 
+@router.post("/archive-settings/telegraph")
+async def save_telegraph_settings(
+    request: Request, csrf_token: str = Form()
+):
+    """Preview-page download policy (R104), saved through the shared command."""
+    return await _preference_form(request, 'telegraph', SETTINGS_ARCHIVE)
+
+
 @router.post("/archive-settings/torrent")
 async def save_torrent_client_settings(
     request: Request, csrf_token: str = Form()

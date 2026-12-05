@@ -364,6 +364,29 @@ async def _archive_section(request: Request) -> dict[str, Any]:
         "torrent_enabled": deps.optional_service(request, "torrent_service")
         is not None,
         "auto_pack_after_download": await service.auto_pack_after_download(),
+        # R104: the preview-page count policy, with its own labels. Written here
+        # rather than in the template because the wording is the vocabulary for a
+        # decision, and a second copy in the page would drift.
+        "telegraph_policy": {
+            "value": await service.telegraph_page_count_policy(),
+            "options": [
+                {
+                    "code": "confirm",
+                    "label": "挂起等待确认（默认）",
+                    "detail": "页数不一致时任务停在「待确认页数」，由操作员判断是否继续。",
+                },
+                {
+                    "code": "strict",
+                    "label": "缺页即失败",
+                    "detail": "与旧版一致：页数不一致直接失败，候选退回「待补充」。",
+                },
+                {
+                    "code": "ignore",
+                    "label": "不校验",
+                    "detail": "按预览页实际页数下载，差异只记录在任务详情里。",
+                },
+            ],
+        },
     }
 
 

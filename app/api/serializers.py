@@ -393,7 +393,11 @@ def job_summary(job: Any) -> dict[str, Any]:
             "pause": job.is_pausable,
             "resume": job.state == "PAUSED",
             "cancel": job.is_cancellable,
+            # R104: the job stopped on a question only a person can answer.
+            "confirm_pages": bool(job.page_count_wait),
         },
+        # The two numbers the question is about, so a row can print them.
+        "page_count": job.page_count_wait,
         "torrent": {
             "waiting_for_peers": job.is_waiting_for_peers,
             "already_in_client": job.was_already_in_client,

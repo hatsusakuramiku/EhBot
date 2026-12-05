@@ -113,6 +113,32 @@
     </section>
 
     <section class="ui-panel">
+      <h2 class="ui-section-title">预览页页数不一致</h2>
+      <p class="ui-hint">预览页的图片数有时和画廊元数据里的页数对不上，多数是元数据本身不准。默认把这种任务停在「待确认页数」，由操作员看着两个数字决定继续还是换源。</p>
+      <form data-settings-action="telegraph" {% if settings_draft and settings_draft.action == 'telegraph' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_telegraph_settings') }}"
+            style="margin-top: var(--s-4)">
+        {{ settings_command_fields('telegraph', 'telegraph') }}
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <fieldset class="ui-field" style="border: 0; padding: 0; margin: 0">
+          <legend>页数策略</legend>
+          {% for option in telegraph_policy.options %}
+          <label class="ui-checkline" style="align-items: flex-start">
+            <input class="ui-checkbox" type="radio" name="page_count_policy" value="{{ option.code }}"
+                   {% if preference_value('telegraph', 'page_count_policy', telegraph_policy.value) == option.code %}checked{% endif %}>
+            <span data-layout="stack">
+              <strong>{{ option.label }}</strong>
+              <small>{{ option.detail }}</small>
+            </span>
+          </label>
+          {% endfor %}
+        </fieldset>
+        <div class="ui-form-actions">
+          <button class="ui-btn" data-variant="primary" type="submit">保存</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="ui-panel">
       <div class="ui-record-head">
         <h2 class="ui-section-title" style="margin: 0">归档工具链</h2>
         <div class="ui-record-badges">{{ ui.badge(toolchain.readiness) }}</div>

@@ -500,6 +500,7 @@ def build_lifespan(
                 default_library_path=app_settings.library_path,
                 default_work_path=app_settings.work_path,
                 default_torrent_category=app_settings.torrent_category,
+                default_page_count_policy=app_settings.telegraph_page_count_policy,
             )
             if app_settings.telegraph_enabled:
                 # A dedicated client with no cookies or auth headers: the page
@@ -529,6 +530,9 @@ def build_lifespan(
                     ),
                     require_filecount_match=(
                         app_settings.telegraph_require_filecount_match
+                    ),
+                    page_count_policy_provider=(
+                        archive_settings_service.telegraph_page_count_policy
                     ),
                     work_path_provider=archive_settings_service.work_path,
                     concurrency_provider=(
@@ -601,9 +605,9 @@ def build_lifespan(
                 # to a source this deployment does not run must fail as 503 rather
                 # than as an AttributeError inside the download loop.
                 telegraph_download=(
-                    lambda candidate_id: _required(
+                    lambda candidate_id, **kwargs: _required(
                         application, "telegraph_service", TELEGRAPH_UNAVAILABLE
-                    ).download_for_candidate(candidate_id)
+                    ).download_for_candidate(candidate_id, **kwargs)
                 ),
                 exhentai_preflight=(
                     lambda candidate_id: application.state.exhentai_service

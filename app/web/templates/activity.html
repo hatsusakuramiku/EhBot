@@ -51,6 +51,11 @@
       <span data-field="state">{{ ui.badge(job.state) }}</span>
       {% if job.attention %}<span data-field="attention">{{ ui.badge(job.attention) }}</span>{% endif %}
       {% if job.note %}<span data-field="note">{{ ui.badge(job.note) }}</span>{% endif %}
+      {#- R104: the numbers the parked job is asking about, printed on the row
+          that offers the answer. -#}
+      {% if job.page_count %}
+      <span class="ui-table-secondary" data-field="page-count">预览页 {{ job.page_count.found }} / 元数据 {{ job.page_count.expected }} 页</span>
+      {% endif %}
       <span class="ui-table-secondary" data-field="detail">{{ job.torrent.detail or "" }}</span>
       {% if job.torrent.waiting_for_peers %}
       <progress class="ui-progress" max="100" value="{{ job.progress_percent }}"
@@ -118,6 +123,14 @@
                       field="provider", value="EXHENTAI",
                       formaction=job_base ~ "/switch-source",
                       variant="ghost", size="sm", key=job.job_id) }}
+        {% endif %}
+        {% if job.actions.confirm_pages %}
+        {#- One button, both numbers: the row sits inside the page's batch form,
+            so a hidden field per row would collide with its neighbours. -#}
+        <button class="ui-btn" data-size="sm" type="submit"
+                formaction="{{ job_base }}/confirm-pages"
+                name="confirm"
+                value="{{ job.page_count.found }}:{{ job.page_count.expected }}">按 {{ job.page_count.found }} 页继续</button>
         {% endif %}
         {% if job.actions.cancel %}
         {{ ui.confirm("取消", "取消这项任务",

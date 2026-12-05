@@ -235,6 +235,8 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 
 **R103 implemented and committed locally (2026-12-05):** `0.3.0rc14 / schema042` (version unchanged). Four download sources (`TELEGRAM_USER → TELEGRAPH → EH_TORRENT → EXHENTAI`), Eh 原档 gated on a verified EH account, the Bot API download route removed entirely, an ordered-list priority control plus an `exhentai_auto_fallback` switch that defaults off, and migration 042 retiring live Bot jobs. Targeted regression: 440-test batch plus eight per-file runs, all green; Linux container run green. See `progress.md` R103 and `DOWNLOAD_SOURCE_CHAIN_V2_PROPOSAL.md`.
 
+**R104 implemented and committed locally (2026-12-05):** `0.3.0rc14 / schema043` (version unchanged). A preview page that disagrees with the gallery's `Pages` now parks the job in `WAITING_CONFIRMATION` with both numbers, and the operator answers through one shared `confirm-pages` command; `strict` keeps the old hard failure and `ignore` downloads what the page has. Advisory `PAGE_COUNT_MISMATCH`, new `queue_waits` table, new `telegraph` settings scope and 设置 › 归档 panel. Targeted regression: 293-test batch, 11 new cases, Linux container green. See `progress.md` R104 and `TELEGRAPH_PAGE_COUNT_CONFIRMATION_PROPOSAL.md`.
+
 | 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
 |------|------------|--------|------|------|
 | R98 / P11 | 0.3.0rc14 / 2026-10-16 | Bounded approval rotation, thumbnail PENDING race fix, lock-free ComicInfo preparation, fair metadata synchronization | 131 focused tests passed | `progress.md` R98, `P11_REMAINING_DEFECTS_AUDIT.md` |
@@ -243,3 +245,4 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 | R101 | 0.3.0rc14 / 2026-10-18 | Configurable EH-torrent concurrency (default 3, 1–16), per-hash force-start for new qB additions, stalled job no longer blocks later torrents, migration 041 | targeted queue/torrent/settings/migration pass | `progress.md` R101, `TORRENT_CONCURRENCY_PROPOSAL.md` |
 | R102 | 0.3.0rc14 / 2026-12-05 | 修复与护栏：路由名冲突、日志徽章类名、两个死资产、四个未定义类、排序/分页死控件、compose 探针改 `/readyz`、`/api/v1/meta` 版本与 schema、`uv.lock` 漂移、`verify_docker_linux.py --pytest-args` | Windows 42 passed；Linux 容器 53 passed | `progress.md` R102 |
 | R103 | 0.3.0rc14 / 2026-12-05 | 下载来源链 v2：四个来源、Eh 原档要已验证账号、Bot 原档下线、有序列表优先级＋默认关闭的自动兜底、迁移 042 | Windows 440 定向批次 + 八个单文件组；Linux 容器 green | `progress.md` R103, `DOWNLOAD_SOURCE_CHAIN_V2_PROPOSAL.md` |
+| R104 | 0.3.0rc14 / 2026-12-05 | 页数不一致改为挂起确认：三态策略、`WAITING_CONFIRMATION`、`queue_waits`、共享 `confirm-pages` 命令、迁移 043 | 293 定向批次 + 11 新用例；Linux 容器 green | `progress.md` R104, `TELEGRAPH_PAGE_COUNT_CONFIRMATION_PROPOSAL.md` |

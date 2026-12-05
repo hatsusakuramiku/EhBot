@@ -183,6 +183,12 @@ DOWNLOAD_STATUS: dict[str, StatusView] = {
     "WAITING_TORRENT": _view(
         "WAITING_TORRENT", "等待做种", TONE_WAITING, live=True
     ),
+    # R104: parked on a question, so it is not `live` -- nothing advances it
+    # until a person answers. Filing it under `waiting` rather than `danger` is
+    # deliberate: the book may be perfectly fine.
+    "WAITING_CONFIRMATION": _view(
+        "WAITING_CONFIRMATION", "待确认页数", TONE_WAITING
+    ),
     "PAUSED": _view("PAUSED", "已暂停", TONE_MUTED),
     "STOPPING": _view("STOPPING", "正在停止", TONE_WAITING, live=True),
     "COMPLETED": _view("COMPLETED", "已完成", TONE_SUCCESS),
@@ -270,6 +276,11 @@ ATTENTION_STATUS: dict[str, StatusView] = {
     "MISSING_PASSWORD": _view("MISSING_PASSWORD", "缺少解压密码", TONE_WAITING),
     "INVALID_PATH": _view("INVALID_PATH", "归档路径不可用", TONE_WAITING),
     "MISSING_PAGES": _view("MISSING_PAGES", "预览页缺页", TONE_WAITING),
+    # The preview page and the gallery's `Pages` disagree and a person has to
+    # say whether that is acceptable (R104).
+    "PAGE_COUNT_MISMATCH": _view(
+        "PAGE_COUNT_MISMATCH", "页数待确认", TONE_WAITING
+    ),
     "STALLED_TORRENT": _view("STALLED_TORRENT", "种子无做种者", TONE_WAITING),
     "FAILED": _view("FAILED", "任务失败", TONE_DANGER),
 }

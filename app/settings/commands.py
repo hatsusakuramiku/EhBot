@@ -25,11 +25,11 @@ SYSTEM_FIELDS = ('source_concurrency', 'poll_interval_ms', 'timezone', 'auto_app
                  'exhentai_auto_fallback')
 ACTION_SCOPES = {'system': 'system', 'parse': 'parse', 'parse-reset': 'parse', 'admission': 'admission',
                  'limits': 'archive-limits', 'auto-pack': 'auto-pack', 'template': 'template', 'paths': 'directories',
-                 'torrent': 'torrent', 'ai-master': 'ai-master', 'path-ai': 'path-ai', 'path-ai-prompt': 'path-ai',
+                 'torrent': 'torrent', 'telegraph': 'telegraph', 'ai-master': 'ai-master', 'path-ai': 'path-ai', 'path-ai-prompt': 'path-ai',
                  'path-cache-clear': 'path-cache',
                  'path-model-source': 'path-model-source', 'candidate-model-source': 'candidate-model-source'}
 SECTION_SCOPES = {'system': ('system',), 'parse': ('parse', 'admission', 'candidate-model-source', 'ai-catalogue', 'ai-chain:default', 'ai-chain:candidate_admission'),
-                  'archive': ('archive-limits', 'auto-pack', 'torrent'),
+                  'archive': ('archive-limits', 'auto-pack', 'torrent', 'telegraph'),
                   'paths': ('template', 'directories', 'path-ai', 'path-model-source', 'ai-catalogue', 'ai-chain:default', 'ai-chain:archive_path', 'rearchive', 'path-cache'),
                   'ai': ('ai-master', 'ai-providers', 'ai-catalogue', 'ai-chain:default'),
                   'passwords': ('vault', 'api-key')}
@@ -93,6 +93,10 @@ def submission(action, payload):
         if not values.get('password'):
             values.pop('password', None)
         return values
+    if action == 'telegraph':
+        # R104: one stored preference, so the shared command can carry it like
+        # any other archive-tab field.
+        return {'page_count_policy': str(payload.get('page_count_policy') or '').strip().lower()}
     return {}
 
 
@@ -212,6 +216,8 @@ class SettingsCommands:
                 current = asdict(await archive_service.torrent_client())
                 current['password'] = ''
                 await archive_service.save_torrent_client({**current, **values})
+            elif action == 'telegraph':
+                await archive_service.save_telegraph_page_count_policy(values['page_count_policy'])
         except (SystemSettingsError, ArchiveSettingsError) as exc:
             # A same-key peer may have committed while preparation was in flight.
             result, _ = await run_sync(self._inspect, scope, revision, key, digest)

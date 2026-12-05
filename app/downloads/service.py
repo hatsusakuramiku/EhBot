@@ -22,6 +22,7 @@ from app.downloads.models import (
     DOWNLOAD_STATE_FAILED,
     DOWNLOAD_STATE_PAUSED,
     DOWNLOAD_STATE_PENDING,
+    DOWNLOAD_STATE_WAITING_CONFIRMATION,
     DOWNLOAD_STATE_WAITING_TORRENT,
     MAX_JOB_PRIORITY,
     MIN_JOB_PRIORITY,
@@ -47,6 +48,7 @@ from app.downloads.execution import attempt_path, execution_scope, failure_trans
 from app.downloads.worker import bind_claim, track_execution
 from app.downloads.budgets import local_available, remote_available, record_interruption
 from app.exhentai.errors import ExHentaiDownloadError
+from app.telegraph.models import TelegraphPageCountMismatch
 
 
 class DownloadService:
@@ -539,7 +541,12 @@ class DownloadService:
                 "(SELECT generation FROM queue_tasks WHERE task_id = download_jobs.task_id), "
                 "(SELECT current_attempt_id FROM queue_tasks WHERE task_id = download_jobs.task_id), "
                 "(SELECT action FROM queue_operations WHERE task_id = download_jobs.task_id "
-                "AND status NOT IN ('COMPLETED', 'FAILED') LIMIT 1) "
+                "AND status NOT IN ('COMPLETED', 'FAILED') LIMIT 1), "
+                # R104: the open question, if this row is parked on one. Carried
+                # with the row so the page can print both numbers without a
+                # second read per job.
+                "(SELECT detail_json FROM queue_waits WHERE task_id = download_jobs.task_id "
+                "AND kind = 'operator_page_count' AND resolved_at IS NULL LIMIT 1) "
                 "FROM download_jobs "
                 + where_sql,
                 params,
@@ -567,6 +574,7 @@ class DownloadService:
                 task_id=str(row[16]), revision=int(row[17]), generation=int(row[18]),
                 attempt_id=str(row[19]) if row[19] is not None else None,
                 pending_operation=str(row[20]) if row[20] is not None else None,
+                page_count_wait=self._safe_details(row[21]) or None,
             )
             for row in rows
         )
@@ -1092,13 +1100,7 @@ class DownloadService:
             )
             return None
         if job["provider"] == PROVIDER_TELEGRAPH:
-            await self._run_delegated_provider(
-                job,
-                self._telegraph_download,
-                missing_code="TELEGRAPH_NOT_CONFIG",
-                missing_message="预览页下载服务未配置",
-                default_error="TELEGRAPH_PAGE_UNREACHABLE",
-            )
+            await self._run_telegraph_job(job)
             return None
         if job["provider"] == PROVIDER_TELEGRAM_USER:
             return await self._run_telegram_user_job(job)
@@ -1113,6 +1115,107 @@ class DownloadService:
             f"Provider {job['provider']!r} is not supported",
         )
         return None
+
+    async def _run_telegraph_job(self, job: dict) -> None:
+        """Fetch the preview page, parking it when the counts disagree.
+
+        R104 turned a page-count mismatch from a failure into a question: the
+        job stops in `WAITING_CONFIRMATION` with a `queue_waits` row holding the
+        two numbers, and resumes only after a person answers. A confirmed attempt
+        carries `page_count_override` in its details and skips the check once.
+        """
+        if self._telegraph_download is None:
+            await run_sync(
+                self._mark_job_failed_sync,
+                job["job_id"],
+                "TELEGRAPH_NOT_CONFIG",
+                "预览页下载服务未配置",
+            )
+            return
+        details = self._safe_details(job["details_json"])
+        try:
+            await self._telegraph_download(
+                job["candidate_id"],
+                allow_page_count_mismatch=bool(details.get("page_count_override")),
+            )
+        except TelegraphPageCountMismatch as exc:
+            if exc.can_confirm:
+                await run_sync(
+                    self._park_for_page_confirmation,
+                    job["job_id"],
+                    exc.found,
+                    exc.expected,
+                )
+                return
+            await run_sync(
+                self._mark_job_failed_sync, job["job_id"], exc.code, exc.public_message
+            )
+            return
+        except Exception as exc:  # noqa: BLE001 - provider boundary
+            await run_sync(
+                self._mark_job_failed_sync,
+                job["job_id"],
+                str(getattr(exc, "code", "TELEGRAPH_PAGE_UNREACHABLE")),
+                str(getattr(exc, "public_message", exc)),
+            )
+            return
+        await run_sync(self._mark_job_completed_sync, job["job_id"])
+        await self._maybe_auto_pack(job["candidate_id"])
+
+    def _park_for_page_confirmation(
+        self, job_id: int, found: int, expected: int
+    ) -> None:
+        """Stop the job on a question and record what the question is about.
+
+        The attempt is closed and its lease released: nothing is running while a
+        person decides, so an expired-lease sweep must not reclaim it as an
+        interrupted transfer. `queue_tasks.revision` is bumped so a stale page
+        cannot confirm on top of a newer state.
+        """
+        with self._database.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT task_id, candidate_id FROM download_jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+            if row is None:
+                return
+            task_id, candidate_id = row
+            connection.execute(
+                "INSERT INTO queue_waits(wait_id, task_id, kind, detail_json) "
+                "VALUES(?, ?, 'operator_page_count', ?)",
+                (
+                    uuid4().hex,
+                    task_id,
+                    json.dumps(
+                        {"found": int(found), "expected": int(expected)},
+                        separators=(",", ":"),
+                    ),
+                ),
+            )
+            connection.execute(
+                "UPDATE queue_attempts SET status = ?, finished_at = CURRENT_TIMESTAMP "
+                "WHERE task_id = ? AND finished_at IS NULL",
+                (DOWNLOAD_STATE_WAITING_CONFIRMATION, task_id),
+            )
+            connection.execute(
+                "UPDATE download_jobs SET state = ?, lease_owner = NULL, "
+                "lease_expires_at = NULL, retry_at = NULL, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?",
+                (DOWNLOAD_STATE_WAITING_CONFIRMATION, job_id),
+            )
+            connection.execute(
+                "UPDATE queue_tasks SET revision = revision + 1 WHERE task_id = ?",
+                (task_id,),
+            )
+        logging.getLogger(__name__).info(
+            "download_page_count_mismatch job=%d found=%d expected=%d",
+            job_id,
+            found,
+            expected,
+            extra={"error_code": "DOWNLOAD_PAGE_COUNT_MISMATCH"},
+        )
+        self._announce(job_id, candidate_id)
 
     async def _run_telegram_user_job(self, job: dict) -> str | None:
         """Fetch an attachment with the operator's own Telegram account.

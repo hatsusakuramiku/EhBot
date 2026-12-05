@@ -379,6 +379,22 @@
             {% if node.actions.retry %}{{ job_button(node.job, "retry", "重试", csrf_token, work_href) }}{% endif %}
             {% if node.actions.pause %}{{ job_button(node.job, "pause", "暂停", csrf_token, work_href) }}{% endif %}
             {% if node.actions.resume %}{{ job_button(node.job, "resume", "继续", csrf_token, work_href) }}{% endif %}
+            {#- R104: the preview page and the gallery disagree, and only a person
+                can say whether the short page is acceptable. Both numbers ride in
+                one field so the answer is bound to the question that was asked. -#}
+            {% if node.actions.confirm_pages %}
+            <p class="ui-hint">预览页 {{ node.page_count.found }} / 元数据 {{ node.page_count.expected }} 页</p>
+            <form method="post" action="/activity/jobs/{{ node.job.job_id }}/confirm-pages"
+                  hx-post="/activity/jobs/{{ node.job.job_id }}/confirm-pages">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="return_to" value="{{ work_href }}">
+              <input type="hidden" name="task_id" value="{{ node.job.task_id }}">
+              <input type="hidden" name="expected_revision" value="{{ node.job.revision }}">
+              <input type="hidden" name="idempotency_key" value="{{ new_command_key() }}">
+              <input type="hidden" name="confirm" value="{{ node.page_count.found }}:{{ node.page_count.expected }}">
+              <button class="ui-btn" data-size="sm" type="submit">按 {{ node.page_count.found }} 页继续</button>
+            </form>
+            {% endif %}
             {#- The one job action that cannot be undone from here, so it asks
                 first. `hidden` carries the return path the plain buttons put in
                 their own form. -#}

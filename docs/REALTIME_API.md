@@ -193,6 +193,12 @@ P2 / schema 028（任务契约从 027 引入）：`api.job_action`、`api.set_pr
 回执保留七天，尚未结束的操作回执不清理；超出保留期先核对任务现状，再决定是否新发命令。
 任务详情的已结束 attempt 保留执行事实；后续远端核实的状态在 task/operation 中表达，不将旧失败改成 STOPPING 或抹掉旧错误。
 
+R104 新增 `api.job_action` 的 `confirm-pages` 动作（网页入口 `/activity/jobs/{job_id}/confirm-pages`）：
+预览页张数与元数据不一致时，任务停在 `WAITING_CONFIRMATION`，body 除三个前置条件外还必须带
+`found`、`expected` 两个非负整数，必须与队列真正问过的那一对数字一致（否则 `409 CONFIRMATION_STALE`）。
+确认写一次回执、把两个数字记进任务详情并清除排队行，任务回到 `PENDING` 后重新认领；取消该状态的任务
+会把排队行标记为已解决（`resolved_by=cancel`），不会停留在永远无主的「正在停止」。
+
 P6 / 035 已交付：TG 可接替的下载失败登记内部 `replace-account` operation；STOPPING 仍占槽，原请求退出后，合格备用恢复同一 task 的 PENDING，下次领取生成独立 attempt。有限账号池与已尝试集合跨重启保留，旧失败 attempt 不变。此时管理员仍可用现有版本/幂等任务 `cancel` 命令取消接替；返回 STOPPING 与原 operation_id，最终 CANCELLED，预检期间取消也不会启动后继。其他 STOPPING 操作仍遵循原限制。账号生命周期触发接替和显式重试后的账号重选已随 P6 完整验收。
 
 STOPPING 保留作品槽。已验收 P3 / schema 029 接入本地请求/线程/进程树收束与远端推送查回/归属核实；确认停止后才完成 operation 并入队切源/重试目标。推送结果未知、失联或实例/归属改变时 operation 保持未完成并记录 error_code；新共享种子拒绝附着，轮询核对原实例和本 attempt 标签后才写进度/产物。运行移除立即删除业务行，返回 `removal_id`、`operation_ids`、`cleanup_status`，独立收尾继续保留。`GET /api/v1/removals/{removal_id}` 复用 Cookie/Bearer 鉴权，返回状态、关联任务、停止错误与 deleted_files/failed_files；业务候选已删除时仍可查。任务详情新增 `removals`，其 PENDING 表示独立作品预留尚未释放，不能用任务的 REMOVED 推断下载已停止。默认保留文件，同作品新任务排队等待停止和文件清理确认。完整发布崩溃恢复、心跳/预算由 P8/P9 交付。旧客户端缺少前置条件直接拒绝，不自动采用服务器最新版本。

@@ -1,6 +1,6 @@
 # 方案：预览页页数不一致改为「挂起 + 人工确认」
 
-**状态：待审阅（拟并入 R104；迁移 043；不推送、不提升版本号）。**
+**状态：已批准、实施并本地提交（R104 / schema043；项目版本保持 0.3.0rc14）。**
 
 关联：R2（缩略图与产物）、R51/R62（元数据来源）、R86（实时状态）、
 `app/telegraph/service.py`、`app/downloads/service.py`、`app/downloads/models.py`、

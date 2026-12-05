@@ -188,6 +188,14 @@ SETTING_TORRENT_CONCURRENCY = TORRENT_CONCURRENCY_SETTING_KEY
 #: the torrent route), independent of the torrent-specific toggle above.
 SETTING_AUTO_PACK_AFTER_DOWNLOAD = "auto_pack_after_download"
 
+#: What a preview page whose image count disagrees with the gallery's `Pages`
+#: means (R104). The gallery number is frequently wrong, so the default asks the
+#: operator instead of failing the work: `strict` is the pre-R104 hard failure,
+#: `ignore` downloads whatever the page has.
+SETTING_TELEGRAPH_PAGE_COUNT_POLICY = "telegraph_page_count_policy"
+TELEGRAPH_PAGE_COUNT_POLICIES: tuple[str, ...] = ("strict", "confirm", "ignore")
+DEFAULT_TELEGRAPH_PAGE_COUNT_POLICY = "confirm"
+
 
 def _is_readable_directory(path: Path) -> bool:
     """Prove the directory can actually be listed, not just that it exists.
@@ -228,12 +236,22 @@ class ArchiveSettingsService:
         default_library_path: Path | None = None,
         default_work_path: Path | None = None,
         default_torrent_category: str = "ehbot",
+        default_page_count_policy: str = DEFAULT_TELEGRAPH_PAGE_COUNT_POLICY,
     ) -> None:
         self._database = database
         self._data_path = data_path
         self._default_library_path = default_library_path
         self._default_work_path = default_work_path
         self._default_torrent_category = default_torrent_category
+        # The environment may still supply the starting value (a deployment
+        # tuned `TELEGRAPH_REQUIRE_FILECOUNT_MATCH` keeps its meaning until an
+        # operator saves a policy here).
+        candidate_policy = str(default_page_count_policy or "").strip().lower()
+        self._default_page_count_policy = (
+            candidate_policy
+            if candidate_policy in TELEGRAPH_PAGE_COUNT_POLICIES
+            else DEFAULT_TELEGRAPH_PAGE_COUNT_POLICY
+        )
 
     @property
     def tools_path(self) -> Path:
@@ -508,6 +526,32 @@ class ArchiveSettingsService:
                 encrypt_password, key, password
             )
         await self._database.save_archive_settings(cleaned)
+
+    async def telegraph_page_count_policy(self) -> str:
+        """How a preview page whose count disagrees with `Pages` is handled.
+
+        Read per download rather than captured at construction: the operator can
+        change the policy while a queue is draining, and the next job has to see
+        it. An unreadable stored value falls back to the environment default,
+        which itself falls back to `confirm`.
+        """
+        stored = await self._database.archive_settings()
+        raw = str(stored.get(SETTING_TELEGRAPH_PAGE_COUNT_POLICY, "")).strip().lower()
+        if raw in TELEGRAPH_PAGE_COUNT_POLICIES:
+            return raw
+        return self._default_page_count_policy
+
+    async def save_telegraph_page_count_policy(self, value: object) -> str:
+        policy = str(value or "").strip().lower()
+        if policy not in TELEGRAPH_PAGE_COUNT_POLICIES:
+            raise ArchiveSettingsError(
+                "TELEGRAPH_PAGE_POLICY_INVALID",
+                "预览页页数策略必须是 strict、confirm 或 ignore",
+            )
+        await self._database.save_archive_settings(
+            {SETTING_TELEGRAPH_PAGE_COUNT_POLICY: policy}
+        )
+        return policy
 
     async def auto_pack_after_download(self) -> bool:
         """Whether a finished download is handed straight to the packer.

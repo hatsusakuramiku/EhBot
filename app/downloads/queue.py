@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from app.db.database import Database
 from app.downloads.models import (
+    DOWNLOAD_STATE_PENDING,
+    DOWNLOAD_STATE_WAITING_CONFIRMATION,
     MAX_JOB_PRIORITY,
     MIN_JOB_PRIORITY,
     PERMANENT_DOWNLOAD_ERRORS,
@@ -445,6 +447,43 @@ class QueueControl:
                     "UPDATE candidates SET status = 'APPROVED', filter_reason = '', updated_at = CURRENT_TIMESTAMP "
                     "WHERE id = ? AND status IN ('FAILED', 'PROCESSING', 'NEEDS_INFO')", (candidate_id,),
                 )
+        elif action == "confirm-pages":
+            # R104: the operator answered the preview-page count question for
+            # this attempt. The answer is only valid for the numbers the queue
+            # actually asked about -- a page reopened hours later must not
+            # confirm a different mismatch.
+            if state != DOWNLOAD_STATE_WAITING_CONFIRMATION:
+                raise DownloadError("JOB_NOT_WAITING", "该任务没有在等待确认")
+            wait = connection.execute(
+                "SELECT wait_id, detail_json FROM queue_waits "
+                "WHERE task_id = ? AND kind = 'operator_page_count' "
+                "AND resolved_at IS NULL",
+                (current["task_id"],),
+            ).fetchone()
+            if wait is None:
+                raise DownloadError("WAIT_NOT_FOUND", "这条任务没有待确认的问题")
+            asked = json.loads(wait[1])
+            found, expected = asked.get("found"), asked.get("expected")
+            if params.get("found") != found or params.get("expected") != expected:
+                raise DownloadError("CONFIRMATION_STALE", "待确认的页数已变化，请刷新后重新确认")
+            operator = str(params.get("operator") or "")
+            connection.execute(
+                "UPDATE queue_waits SET resolved_at = CURRENT_TIMESTAMP, resolved_by = ? "
+                "WHERE wait_id = ?",
+                (operator, wait[0]),
+            )
+            details = json.loads(details_json or "{}")
+            details["page_count_override"] = {
+                "found": found,
+                "expected": expected,
+                "by": operator,
+            }
+            connection.execute(
+                "UPDATE download_jobs SET state = ?, details_json = ?, error_code = NULL, "
+                "error_message = NULL, lease_owner = NULL, lease_expires_at = NULL, "
+                "retry_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (DOWNLOAD_STATE_PENDING, json.dumps(details, separators=(",", ":")), job_id),
+            )
         elif action in {"cancel", "switch-source"}:
             if action == 'switch-source' and provider == 'CONVERSION':
                 raise DownloadError('PROVIDER_UNSUPPORTED', '打包任务不能切换下载来源')
@@ -465,9 +504,21 @@ class QueueControl:
                 raise DownloadError("JOB_NOT_CANCELLABLE", "任务已取消或正在停止")
             if action == "switch-source" and params.get("provider") not in {"TELEGRAPH", "EXHENTAI"}:
                 raise DownloadError("PROVIDER_UNSUPPORTED", "不支持切换到此下载来源")
-            # Queued work has no running execution to stop. All other work
-            # keeps the slot until the operation processor confirms cleanup.
-            immediate = action == "cancel" and state in {"PENDING", "PAUSED", "CONVERSION_PENDING"}
+            # Queued work has no running execution to stop, and neither has a job parked
+            # on a question (R104). All other work keeps the slot until the
+            # operation processor confirms cleanup.
+            immediate = action == "cancel" and state in {
+                "PENDING",
+                "PAUSED",
+                "CONVERSION_PENDING",
+                DOWNLOAD_STATE_WAITING_CONFIRMATION,
+            }
+            if immediate and state == DOWNLOAD_STATE_WAITING_CONFIRMATION:
+                connection.execute(
+                    "UPDATE queue_waits SET resolved_at = CURRENT_TIMESTAMP, "
+                    "resolved_by = 'cancel' WHERE task_id = ? AND resolved_at IS NULL",
+                    (current["task_id"],),
+                )
             if not immediate:
                 operation_id = self._operation(connection, job_id, action, current, params)
             connection.execute(

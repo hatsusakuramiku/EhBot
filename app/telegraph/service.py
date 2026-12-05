@@ -26,6 +26,7 @@ from app.telegraph.models import (
     TelegraphError,
     TelegraphFetchResult,
     TelegraphPage,
+    TelegraphPageCountMismatch,
 )
 from app.telegraph.packer import pack_images
 
@@ -57,6 +58,7 @@ class TelegraphService:
         limits: FetchLimits | None = None,
         *,
         require_filecount_match: bool = True,
+        page_count_policy_provider=None,
         work_path_provider=None,
         concurrency_provider=None,
         resolver=None,
@@ -65,7 +67,12 @@ class TelegraphService:
         self._work_path = work_path
         self._http_client = http_client
         self._limits = limits or FetchLimits()
+        # R104: the policy is a stored preference read per download, because the
+        # operator can change it while a queue is draining. The boolean stays as
+        # the fallback for callers that never wire a preference (the tests, and
+        # an embedding that only wants the old two-state behaviour).
         self._require_filecount_match = require_filecount_match
+        self._page_count_policy_provider = page_count_policy_provider
         # Resolved per download so an operator directory change applies
         # without a restart; the constructor value stays the default.
         self._work_path_provider = work_path_provider
@@ -101,27 +108,36 @@ class TelegraphService:
         """Check the preview link and page count without downloading images."""
         preview_url, expected_pages = await run_sync(self._candidate_preview_sync, candidate_id)
         page = await TelegraphClient(self._client()).fetch_page(preview_url)
-        self._check_page_count(page, expected_pages)
+        self._check_page_count(page, expected_pages, await self._page_count_policy())
 
     async def download_for_candidate(
-        self, candidate_id: int
+        self, candidate_id: int, *, allow_page_count_mismatch: bool = False
     ) -> TelegraphFetchResult:
+        """Fetch the page's images and register them as the archive.
+
+        `allow_page_count_mismatch` is how a confirmed job proceeds: the operator
+        already answered the question for this attempt, so the check is skipped
+        once. The fetch-time re-check exists because a host can drop a page
+        mid-fetch, and that case asks the same question again rather than
+        publishing a short book silently.
+        """
         preview_url, expected_pages = await run_sync(
             self._candidate_preview_sync, candidate_id
         )
+        policy = "ignore" if allow_page_count_mismatch else await self._page_count_policy()
         client = self._client()
         page = await TelegraphClient(client).fetch_page(preview_url)
-        self._check_page_count(page, expected_pages)
+        self._check_page_count(page, expected_pages, policy)
         images = await TelegraphFetcher(
             client, await self._effective_limits(), resolver=self._resolver
         ).fetch_all(page.url, page.image_urls)
         # The count is re-checked because a host can drop a page mid-fetch.
         if (
-            self._require_filecount_match
+            policy != "ignore"
             and expected_pages is not None
             and len(images) != expected_pages
         ):
-            raise self._page_count_error(len(images), expected_pages)
+            raise self._page_count_error(len(images), expected_pages, policy)
 
         work_path = await self._effective_work_path()
         destination = (
@@ -157,27 +173,45 @@ class TelegraphService:
         )
         return result
 
+    async def _page_count_policy(self) -> str:
+        """The policy for this download: stored preference, else the constructor.
+
+        A provider that cannot answer (settings store unavailable, a service copy
+        built in a test) falls back to the constructor's two-state behaviour,
+        which is what keeps `require_filecount_match` meaningful.
+        """
+        if self._page_count_policy_provider is not None:
+            try:
+                policy = str(await self._page_count_policy_provider() or "").strip().lower()
+            except Exception:  # noqa: BLE001 - a preference read must not fail a download
+                policy = ""
+            if policy in {"strict", "confirm", "ignore"}:
+                return policy
+        return "strict" if self._require_filecount_match else "ignore"
+
     def _check_page_count(
-        self, page: TelegraphPage, expected_pages: int | None
+        self, page: TelegraphPage, expected_pages: int | None, policy: str
     ) -> None:
-        if not self._require_filecount_match or expected_pages is None:
+        if policy == "ignore" or expected_pages is None:
             return
         if len(page.image_urls) != expected_pages:
             raise self._page_count_error(
-                len(page.image_urls), expected_pages
+                len(page.image_urls), expected_pages, policy
             )
 
     @staticmethod
-    def _page_count_error(found: int, expected: int) -> TelegraphError:
-        """A short book is never published; the operator is asked for the rest.
+    def _page_count_error(
+        found: int, expected: int, policy: str = "strict"
+    ) -> TelegraphPageCountMismatch:
+        """A short book is never published without an answer from a person.
 
         A preview page split into `Page-1`/`Page-2`, or an image host that has
-        dropped a file, both land here. The message carries both counts so the
-        review queue can state exactly what is missing.
+        dropped a file, both land here. `confirm` marks the error as answerable
+        -- the queue parks the job and offers the two numbers -- while `strict`
+        keeps the pre-R104 behaviour of failing it outright.
         """
-        return TelegraphError(
-            "TELEGRAPH_PAGE_COUNT_MISMATCH",
-            f"预览页只有 {found}/{expected} 页，请补充其余预览链接",
+        return TelegraphPageCountMismatch(
+            found, expected, can_confirm=policy == "confirm"
         )
 
     def _candidate_preview_sync(

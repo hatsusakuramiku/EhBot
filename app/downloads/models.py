@@ -13,6 +13,9 @@ class DownloadState(str, Enum):
     #: Pushed to qBittorrent and waiting on peers. The worker does not hold a
     #: lease in this state; a separate poller advances it.
     WAITING_TORRENT = "WAITING_TORRENT"
+    #: The transfer stopped to ask a question only a person can answer (R104).
+    #: No worker holds it and nothing advances it on its own.
+    WAITING_CONFIRMATION = "WAITING_CONFIRMATION"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
@@ -93,6 +96,7 @@ OPEN_DOWNLOAD_STATES: frozenset[str] = frozenset(
         DownloadState.PENDING.value,
         DownloadState.DOWNLOADING.value,
         DownloadState.WAITING_TORRENT.value,
+        DownloadState.WAITING_CONFIRMATION.value,
         DownloadState.PAUSED.value,
         DownloadState.STOPPING.value,
         DownloadState.FAILED.value,
@@ -182,6 +186,10 @@ ATTENTION_MISSING_PASSWORD = "MISSING_PASSWORD"
 #: the operator shortens the title or pins a path, then requeues.
 ATTENTION_INVALID_PATH = "INVALID_PATH"
 ATTENTION_MISSING_PAGES = "MISSING_PAGES"
+#: R104: the preview page disagrees with the gallery's `Pages` and a person has
+#: to say whether that is acceptable. Distinct from `MISSING_PAGES` (a hard
+#: failure) because this one is a question, not a defect.
+ATTENTION_PAGE_COUNT_MISMATCH = "PAGE_COUNT_MISMATCH"
 ATTENTION_STALLED_TORRENT = "STALLED_TORRENT"
 ATTENTION_FAILED = "FAILED"
 
@@ -385,6 +393,10 @@ class DownloadJobSummary:
     generation: int = 1
     attempt_id: str | None = None
     pending_operation: str | None = None
+    #: R104: the open preview-page question, `{"found": n, "expected": m}`, or
+    #: None. Read from `queue_waits` with the job so a row can offer the two
+    #: numbers without a second request.
+    page_count_wait: dict | None = None
 
     @property
     def display_title(self) -> str:
@@ -416,6 +428,7 @@ class DownloadJobSummary:
             DownloadState.PENDING.value,
             DownloadState.DOWNLOADING.value,
             DownloadState.WAITING_TORRENT.value,
+            DownloadState.WAITING_CONFIRMATION.value,
             DownloadState.PAUSED.value,
             DownloadState.FAILED.value,
         }
@@ -513,6 +526,8 @@ class DownloadJobSummary:
             return ATTENTION_MISSING_PASSWORD
         if self.state == CONVERSION_STATE_WAITING_PATH:
             return ATTENTION_INVALID_PATH
+        if self.state == DownloadState.WAITING_CONFIRMATION.value:
+            return ATTENTION_PAGE_COUNT_MISMATCH
         if self.state in {
             DownloadState.FAILED.value,
             CONVERSION_STATE_FAILED,
@@ -559,6 +574,7 @@ class DownloadEnqueueResult:
 DOWNLOAD_STATE_PENDING = "PENDING"
 DOWNLOAD_STATE_DOWNLOADING = "DOWNLOADING"
 DOWNLOAD_STATE_WAITING_TORRENT = "WAITING_TORRENT"
+DOWNLOAD_STATE_WAITING_CONFIRMATION = "WAITING_CONFIRMATION"
 DOWNLOAD_STATE_COMPLETED = "COMPLETED"
 DOWNLOAD_STATE_FAILED = "FAILED"
 DOWNLOAD_STATE_CANCELLED = "CANCELLED"

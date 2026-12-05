@@ -67,6 +67,9 @@ JOB_ACTIONS: dict[str, str] = {
 #: moving a stalled selection to another source, is the reason batch exists.
 JOB_ACTION_SWITCH_SOURCE = "switch-source"
 JOB_ACTION_PRIORITY = "priority"
+#: R104: answer the preview-page count question. Takes the two numbers it is
+#: answering, so a stale page cannot confirm a different mismatch.
+JOB_ACTION_CONFIRM_PAGES = "confirm-pages"
 
 BATCH_JOB_ACTIONS: frozenset[str] = frozenset(JOB_ACTIONS) | {
     JOB_ACTION_SWITCH_SOURCE,
@@ -217,6 +220,23 @@ def _check_provider(raw: object) -> str:
 
 def _required_priority(payload: dict) -> int:
     return _check_priority(payload.get("priority"))
+
+
+def _required_count(payload: dict, field: str) -> int:
+    """Read one of the two page counts the confirmation is answering.
+
+    Both are required and must be non-negative: the answer is only valid for the
+    numbers the queue asked about, so a missing one is a malformed request, not
+    an answer.
+    """
+    raw = payload.get(field)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ApiError("PAGE_COUNT_REQUIRED", "请提交待确认的页数") from None
+    if value < 0:
+        raise ApiError("PAGE_COUNT_REQUIRED", "页数不能为负数")
+    return value
 
 
 def _check_priority(raw: object) -> int:
@@ -483,6 +503,11 @@ async def apply_job_command(request: Request, job_id: int, action: str, payload:
         params["priority"] = _required_priority(payload)
     elif action == "switch-source":
         params["provider"] = _required_provider(payload)
+    elif action == JOB_ACTION_CONFIRM_PAGES:
+        params["found"] = _required_count(payload, "found")
+        params["expected"] = _required_count(payload, "expected")
+        # Recorded on the wait row, so the audit says who answered the question.
+        params["operator"] = await deps.operator_name(request)
     elif action not in JOB_ACTIONS:
         raise ApiError("ACTION_UNKNOWN", "未知的任务动作", details={"allowed": sorted(JOB_ACTIONS)})
     try:

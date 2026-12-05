@@ -18,6 +18,25 @@ class TelegraphError(ValueError):
         self.public_message = message
 
 
+class TelegraphPageCountMismatch(TelegraphError):
+    """The preview page and the gallery disagree about how many pages exist.
+
+    Not simply an error any more (R104): the gallery's `Pages` is frequently
+    wrong, so the queue parks the job and asks. `can_confirm` carries the policy
+    the check ran under -- `strict` still fails the job exactly as before, and
+    the worker must not offer a confirmation for it.
+    """
+
+    def __init__(self, found: int, expected: int, *, can_confirm: bool) -> None:
+        super().__init__(
+            "TELEGRAPH_PAGE_COUNT_MISMATCH",
+            f"预览页只有 {found}/{expected} 页",
+        )
+        self.found = found
+        self.expected = expected
+        self.can_confirm = can_confirm
+
+
 @dataclass(frozen=True, slots=True)
 class TelegraphPage:
     path: str
@@ -55,4 +74,5 @@ __all__ = [
     "TelegraphError",
     "TelegraphFetchResult",
     "TelegraphPage",
+    "TelegraphPageCountMismatch",
 ]

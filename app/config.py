@@ -31,6 +31,23 @@ def _read_bool(name: str, default: bool = False) -> bool:
     return value.lower() in {"1", "true", "yes"}
 
 
+def _read_page_count_policy() -> str:
+    """The preview-page count policy, with the retired boolean as a fallback.
+
+    `TELEGRAPH_PAGE_COUNT_POLICY` wins when it names a policy. A deployment that
+    still sets only `TELEGRAPH_REQUIRE_FILECOUNT_MATCH` keeps the behaviour it
+    had: `true` was the hard failure (`strict`), `false` skipped the check
+    (`ignore`). Neither variable means the new default, `confirm`.
+    """
+    raw = (os.getenv("TELEGRAPH_PAGE_COUNT_POLICY") or "").strip().lower()
+    if raw in {"strict", "confirm", "ignore"}:
+        return raw
+    legacy = os.getenv("TELEGRAPH_REQUIRE_FILECOUNT_MATCH")
+    if legacy is not None:
+        return "strict" if legacy.lower() in {"1", "true", "yes"} else "ignore"
+    return "confirm"
+
+
 def _read_log_level(name: str, default: str, allowed: frozenset[str]) -> str:
     """Read a runtime log level, refusing anything outside the choice set.
 
@@ -82,6 +99,11 @@ class Settings:
     telegraph_max_total_bytes: int = 1024 * 1024 * 1024
     telegraph_timeout_seconds: int = 600
     telegraph_require_filecount_match: bool = True
+    #: R104: what a preview page whose count disagrees with the gallery means.
+    #: `strict` (the pre-R104 behaviour) fails the job, `confirm` parks it for a
+    #: person, `ignore` downloads what the page has. The legacy boolean above is
+    #: still honoured when this variable is absent.
+    telegraph_page_count_policy: str = "confirm"
     torrent_enabled: bool = True
     torrent_poll_seconds: int = 15
     torrent_category: str = "ehbot"
@@ -136,6 +158,7 @@ class Settings:
             telegraph_require_filecount_match=_read_bool(
                 "TELEGRAPH_REQUIRE_FILECOUNT_MATCH", True
             ),
+            telegraph_page_count_policy=_read_page_count_policy(),
             torrent_enabled=_read_bool("TORRENT_ENABLED", True),
             torrent_poll_seconds=_read_int("TORRENT_POLL_SECONDS", 15),
             torrent_category=(
