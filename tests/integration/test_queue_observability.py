@@ -12,6 +12,7 @@ does not grow with the list.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from pathlib import Path
 
@@ -19,6 +20,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.db.database import Database
+from app.downloads.service import DownloadService
 from app.main import create_app
 
 
@@ -143,29 +146,36 @@ def test_an_open_wait_shows_in_both_reads(tmp_path: Path) -> None:
 
 
 def test_the_read_model_does_not_open_connections_per_job(tmp_path: Path) -> None:
-    """A budget, not a stopwatch: the cost must not grow with the list."""
+    """A budget, not a stopwatch: the cost must not grow with the list.
+
+    Measured on a bare service rather than through the app: the app runs its own
+    background loops, and their connections would be counted here for reasons
+    that have nothing to do with the read model (R109 runs two workers instead of
+    one, which is exactly the noise this avoids).
+    """
     settings = make_settings(tmp_path)
-    with TestClient(create_app(settings)) as client:
-        log_in(client, settings)
-        client.portal.call(lambda: seed_jobs(client.app.state.database, count=40))
-        service = client.app.state.download_service
-        database = client.app.state.database
-        original = type(database).connection
-        reads = 0
+    settings.data_path.mkdir(parents=True, exist_ok=True)
+    database = Database(settings.data_path / "ehbot.db")
+    asyncio.run(database.initialize())
+    seed_jobs(database, count=40)
+    service = DownloadService(database, settings.work_path)
 
-        def counting(self):
-            nonlocal reads
-            reads += 1
-            return original(self)
+    original = type(database).connection
+    reads = 0
 
-        type(database).connection = counting
-        try:
-            client.portal.call(service.list_active_jobs)
-            after_lists = reads
-            client.portal.call(service.queue_statistics)
-            after_stats = reads
-        finally:
-            type(database).connection = original
+    def counting(self):
+        nonlocal reads
+        reads += 1
+        return original(self)
+
+    type(database).connection = counting
+    try:
+        asyncio.run(service.list_active_jobs())
+        after_lists = reads
+        asyncio.run(service.queue_statistics())
+        after_stats = reads
+    finally:
+        type(database).connection = original
 
     # One query per list and one for the statistics. A per-row read would be
     # forty times this.

@@ -580,3 +580,20 @@ DOWNLOAD_STATE_FAILED = "FAILED"
 DOWNLOAD_STATE_CANCELLED = "CANCELLED"
 DOWNLOAD_STATE_PAUSED = "PAUSED"
 DOWNLOAD_STATE_STOPPING = "STOPPING"
+
+#: How many downloads may run at once (R109). Two by default: one transfer spends
+#: most of its time waiting on the network, and a single slot made a slow book
+#: hold the whole queue. The packer stays at one -- it is CPU-bound.
+SETTING_DOWNLOAD_CONCURRENCY = "download_concurrency"
+DEFAULT_DOWNLOAD_CONCURRENCY = 2
+MIN_DOWNLOAD_CONCURRENCY = 1
+MAX_DOWNLOAD_CONCURRENCY = 8
+
+#: How much queued work the enqueue path will accept before it starts refusing
+#: (R109). Zero disables the ceiling. Five hundred is roughly a week of an
+#: unattended deployment's approvals; beyond that the backlog is a symptom, not a
+#: queue.
+SETTING_QUEUE_ADMISSION_LIMIT = "queue_admission_limit"
+DEFAULT_QUEUE_ADMISSION_LIMIT = 500
+MIN_QUEUE_ADMISSION_LIMIT = 0
+MAX_QUEUE_ADMISSION_LIMIT = 100_000

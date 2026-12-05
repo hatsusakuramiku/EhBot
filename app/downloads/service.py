@@ -18,6 +18,14 @@ from app.downloads.models import (
     CONVERSION_STATE_COMPLETED,
     CONVERSION_STATE_FAILED,
     CONVERSION_STATE_PENDING,
+    DEFAULT_DOWNLOAD_CONCURRENCY,
+    DEFAULT_QUEUE_ADMISSION_LIMIT,
+    MAX_DOWNLOAD_CONCURRENCY,
+    MAX_QUEUE_ADMISSION_LIMIT,
+    MIN_DOWNLOAD_CONCURRENCY,
+    MIN_QUEUE_ADMISSION_LIMIT,
+    SETTING_DOWNLOAD_CONCURRENCY,
+    SETTING_QUEUE_ADMISSION_LIMIT,
     DOWNLOAD_STATE_CANCELLED,
     DOWNLOAD_STATE_COMPLETED,
     DOWNLOAD_STATE_DOWNLOADING,
@@ -95,6 +103,18 @@ def _reclaim_backoff(connection, job_id: int) -> str:
     count = int(row[0]) if row and row[0] is not None else 1
     index = min(max(count - 1, 0), len(RECLAIM_BACKOFF_SECONDS) - 1)
     return f"+{RECLAIM_BACKOFF_SECONDS[index]} seconds"
+
+
+def _read_int_setting(connection, key: str, default: int, minimum: int, maximum: int) -> int:
+    """Read one archive setting inside the caller's transaction, clamped."""
+    row = connection.execute(
+        "SELECT value FROM archive_settings WHERE key = ?", (key,)
+    ).fetchone()
+    try:
+        value = int(str(row[0]).strip()) if row is not None else default
+    except (TypeError, ValueError):
+        value = default
+    return min(max(value, minimum), maximum)
 
 
 class DownloadService:
@@ -395,6 +415,26 @@ class DownloadService:
                 or (redownload and existing[1] == DOWNLOAD_STATE_COMPLETED)
             )
             if existing is None:
+                # R109: an unattended deployment could approve faster than it
+                # drained, and a queue that is a week deep is a symptom. The
+                # ceiling is a stored preference so an operator can raise it;
+                # zero disables it.
+                admission = _read_int_setting(
+                    connection,
+                    SETTING_QUEUE_ADMISSION_LIMIT,
+                    DEFAULT_QUEUE_ADMISSION_LIMIT,
+                    MIN_QUEUE_ADMISSION_LIMIT,
+                    MAX_QUEUE_ADMISSION_LIMIT,
+                )
+                if admission and connection.execute(
+                    "SELECT count(*) FROM download_jobs WHERE state IN "
+                    "('PENDING', 'DOWNLOADING', 'WAITING_TORRENT', 'STOPPING', "
+                    "'CONVERSION_PENDING', 'CONVERSION_RUNNING')"
+                ).fetchone()[0] >= admission:
+                    raise DownloadError(
+                        "QUEUE_FULL",
+                        f"排队已达上限 {admission} 项，请先处理现有任务或在设置里提高上限",
+                    )
                 job_id = connection.execute(
                     "INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state, details_json) "
                     "VALUES (?, ?, ?, ?, ?)",
@@ -962,9 +1002,46 @@ class DownloadService:
             await asyncio.sleep(1.0)
 
     async def _run_worker(self) -> None:
+        """Claim and run up to `download_concurrency` deliveries at once (R109).
+
+        The previous loop awaited each delivery before claiming the next one, so
+        one slow transfer held the whole queue -- the same restriction
+        `local_available` enforced from the other side. Task 2 is still claimed
+        only after task 1 is DOWNLOADING, so the limit holds without a lock.
+        """
+        active: dict[str, asyncio.Task] = {}
         while True:
             try:
-                processed = await self._process_one()
+                for task_id in [tid for tid, task in active.items() if task.done()]:
+                    task = active.pop(task_id)
+                    self._active_attempts.pop(task_id, None)
+                    # `_execute_attempt` swallows its own provider errors; a
+                    # raise here is the worker boundary itself.
+                    if not task.cancelled() and task.exception() is not None:
+                        logging.getLogger(__name__).error(
+                            "download_worker_task_error",
+                            extra={"error_code": "DOWNLOAD_WORKER_ERROR"},
+                            exc_info=task.exception(),
+                        )
+                limit = await run_sync(self._download_concurrency)
+                while len(active) < limit:
+                    job = await run_sync(self._claim_pending_job_sync)
+                    if job is None:
+                        break
+                    task = asyncio.create_task(
+                        self._execute_attempt(job),
+                        name=f"download-{job['attempt_id']}",
+                    )
+                    active[job["task_id"]] = task
+                    self._active_attempts[job["task_id"]] = task
+                if not active:
+                    await asyncio.sleep(1.0)
+                else:
+                    await asyncio.wait(
+                        list(active.values()),
+                        timeout=1.0,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - defensive worker loop
@@ -972,9 +1049,17 @@ class DownloadService:
                     "download_worker_error",
                     extra={"error_code": "DOWNLOAD_WORKER_ERROR"},
                 )
-                processed = False
-            if not processed:
                 await asyncio.sleep(1.0)
+
+    def _download_concurrency(self) -> int:
+        with self._database.connection() as connection:
+            return _read_int_setting(
+                connection,
+                SETTING_DOWNLOAD_CONCURRENCY,
+                DEFAULT_DOWNLOAD_CONCURRENCY,
+                MIN_DOWNLOAD_CONCURRENCY,
+                MAX_DOWNLOAD_CONCURRENCY,
+            )
 
     async def _process_one(self) -> bool:
         if self._manual_enqueue is not None:
@@ -1178,7 +1263,14 @@ class DownloadService:
         """
         with self._database.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            if not local_available(self._database, connection, 'DOWNLOAD'):
+            if not local_available(self._database, connection, 'DOWNLOAD',
+                                   limit=_read_int_setting(
+                                       connection,
+                                       SETTING_DOWNLOAD_CONCURRENCY,
+                                       DEFAULT_DOWNLOAD_CONCURRENCY,
+                                       MIN_DOWNLOAD_CONCURRENCY,
+                                       MAX_DOWNLOAD_CONCURRENCY,
+                                   )):
                 return None
             remote_slot = remote_available(connection)
             row = connection.execute(

@@ -826,6 +826,12 @@ def _move_priority(order: str, move: str) -> str:
     return ",".join(codes)
 
 
+@router.post("/archive-settings/queue")
+async def save_queue_settings(request: Request, csrf_token: str = Form()):
+    """Download concurrency and the admission ceiling (R109)."""
+    return await _preference_form(request, 'queue', SETTINGS_ARCHIVE)
+
+
 @router.post("/archive-settings/telegraph")
 async def save_telegraph_settings(
     request: Request, csrf_token: str = Form()

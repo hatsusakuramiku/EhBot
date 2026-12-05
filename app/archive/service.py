@@ -56,6 +56,16 @@ from app.conversion.naming import (
     validate_library_template,
 )
 from app.db.database import Database
+from app.downloads.models import (
+    DEFAULT_DOWNLOAD_CONCURRENCY,
+    DEFAULT_QUEUE_ADMISSION_LIMIT,
+    MAX_DOWNLOAD_CONCURRENCY,
+    MAX_QUEUE_ADMISSION_LIMIT,
+    MIN_DOWNLOAD_CONCURRENCY,
+    MIN_QUEUE_ADMISSION_LIMIT,
+    SETTING_DOWNLOAD_CONCURRENCY,
+    SETTING_QUEUE_ADMISSION_LIMIT,
+)
 from app.private_files import write_private_text
 from app.storage.readiness import ensure_writable_directory
 from app.torrent.models import (
@@ -195,6 +205,30 @@ SETTING_AUTO_PACK_AFTER_DOWNLOAD = "auto_pack_after_download"
 SETTING_TELEGRAPH_PAGE_COUNT_POLICY = "telegraph_page_count_policy"
 TELEGRAPH_PAGE_COUNT_POLICIES: tuple[str, ...] = ("strict", "confirm", "ignore")
 DEFAULT_TELEGRAPH_PAGE_COUNT_POLICY = "confirm"
+
+
+def _bounded_setting(
+    raw: object, default: int, minimum: int, maximum: int
+) -> int:
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return min(max(value, minimum), maximum)
+
+
+def _validated_setting(
+    raw: object, code: str, label: str, minimum: int, maximum: int
+) -> int:
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        raise ArchiveSettingsError(code, f"{label}必须是整数") from None
+    if not minimum <= value <= maximum:
+        raise ArchiveSettingsError(
+            code, f"{label}必须在 {minimum} 到 {maximum} 之间"
+        )
+    return value
 
 
 def _is_readable_directory(path: Path) -> bool:
@@ -526,6 +560,56 @@ class ArchiveSettingsService:
                 encrypt_password, key, password
             )
         await self._database.save_archive_settings(cleaned)
+
+    async def queue_concurrency(self) -> tuple[int, int]:
+        """How many downloads may run at once, and the admission ceiling (R109).
+
+        Read as one pair because both are the same question -- how much work this
+        deployment is willing to hold -- and because the worker asks on every
+        pass.
+        """
+        stored = await self._database.archive_settings()
+        concurrency = _bounded_setting(
+            stored.get(SETTING_DOWNLOAD_CONCURRENCY),
+            DEFAULT_DOWNLOAD_CONCURRENCY,
+            MIN_DOWNLOAD_CONCURRENCY,
+            MAX_DOWNLOAD_CONCURRENCY,
+        )
+        admission = _bounded_setting(
+            stored.get(SETTING_QUEUE_ADMISSION_LIMIT),
+            DEFAULT_QUEUE_ADMISSION_LIMIT,
+            MIN_QUEUE_ADMISSION_LIMIT,
+            MAX_QUEUE_ADMISSION_LIMIT,
+        )
+        return concurrency, admission
+
+    async def save_queue_concurrency(
+        self, *, concurrency: object, admission: object
+    ) -> tuple[int, int]:
+        cleaned = {
+            SETTING_DOWNLOAD_CONCURRENCY: str(
+                _validated_setting(
+                    concurrency,
+                    "QUEUE_CONCURRENCY_INVALID",
+                    "下载并发数",
+                    MIN_DOWNLOAD_CONCURRENCY,
+                    MAX_DOWNLOAD_CONCURRENCY,
+                )
+            ),
+            SETTING_QUEUE_ADMISSION_LIMIT: str(
+                _validated_setting(
+                    admission,
+                    "QUEUE_ADMISSION_INVALID",
+                    "排队上限",
+                    MIN_QUEUE_ADMISSION_LIMIT,
+                    MAX_QUEUE_ADMISSION_LIMIT,
+                )
+            ),
+        }
+        await self._database.save_archive_settings(cleaned)
+        return int(cleaned[SETTING_DOWNLOAD_CONCURRENCY]), int(
+            cleaned[SETTING_QUEUE_ADMISSION_LIMIT]
+        )
 
     async def telegraph_page_count_policy(self) -> str:
         """How a preview page whose count disagrees with `Pages` is handled.

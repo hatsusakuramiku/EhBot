@@ -245,6 +245,8 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 
 **R108 implemented (2026-12-05):** `0.3.0rc14 / schema045` (version unchanged). The queue's收尾 operations can now end: a failed attempt backs off (30/120/600) and the fifth is recorded `FAILED`, which unblocks the task; every operation carries a 180-second deadline and an overdue one is recorded `STOP_UNCONFIRMED`, cancels the job and frees the slot; an operator can force that with `POST /api/v1/jobs/{id}/release` (「强制释放」 on the activity row) and it records `FORCE_RELEASED`. Reclaimed jobs now carry a 60/300/900-second backoff, and `queue_steps` records one row per delivery with its outcome. The scheduler收编 moved to R109.
 
+**R109 implemented (2026-12-05):** `0.3.0rc14 / schema046` (version unchanged). `download_concurrency` (default 2, 1–8) makes the worker claim and run several deliveries at once, and `queue_admission_limit` (default 500, 0 disables) refuses new work when the backlog is already that deep; both are stored under a new `queue` settings scope (migration 046) and saved from 设置 › 归档. The supervisor registry and provider-level round-robin remain deferred.
+
 | 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
 |------|------------|--------|------|------|
 | R98 / P11 | 0.3.0rc14 / 2026-10-16 | Bounded approval rotation, thumbnail PENDING race fix, lock-free ComicInfo preparation, fair metadata synchronization | 131 focused tests passed | `progress.md` R98, `P11_REMAINING_DEFECTS_AUDIT.md` |
@@ -258,3 +260,4 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 | R106 | 0.3.0rc14 / 2026-12-05 | 组件与动效：原生 `<dialog>` 替换自制遮罩并删除 teleport 清理、表格/kv 改容器查询、`text-wrap`/`content-visibility`/`dvh`/`:has()` 等平台细节 | ui_shell 26 + 对比度 34 + 138 条页面批次；Linux 容器 green | `progress.md` R106, `WEB_UI_V2_PROPOSAL.md` |
 | R107 | 0.3.0rc14 / 2026-12-05 | 队列可观测与索引：六个索引（044）、`queue_statistics`（深度/最老/吞吐/等待/卡住/体积）、快照扩容、`/queue/metrics`、活动页体检条 | 173 条回归批次 + 7 条新用例（含 EXPLAIN 与连接预算） | `progress.md` R107, `QUEUE_V3_PROPOSAL.md` |
 | R108 | 0.3.0rc14 / 2026-12-05 | 状态机硬化：操作退避与 FAILED、180 秒停止期限、强制释放命令、崩溃重排退避、`queue_steps` 阶段耗时 | 队列回归批次 + 7 条新用例；Linux 容器 green | `progress.md` R108, `QUEUE_V3_PROPOSAL.md` |
+| R109 | 0.3.0rc14 / 2026-12-05 | 下载并发（默认 2）与排队上限（默认 500），`queue` 设置作用域（046）与归档页面板；worker 并行认领 | 346 条回归批次 + 4 条新用例；Linux 容器 green | `progress.md` R109, `QUEUE_V3_PROPOSAL.md` |

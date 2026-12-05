@@ -17,6 +17,11 @@ from tests.integration.test_artifact_pipeline import prepare
 async def test_concurrent_claimers_share_one_local_slot(tmp_path, kind):
     db, _, _ = await prepare(tmp_path)
     with db.connection() as c:
+        # R109: the slot count is a setting now. This test is about the *shared*
+        # slot -- two claimers, one transfer -- so it pins the number at one.
+        if kind == 'DOWNLOAD':
+            c.execute("INSERT INTO archive_settings(key, value) "
+                      "VALUES('download_concurrency', '1')")
         c.execute("INSERT INTO candidates(id, status) VALUES(2, 'APPROVED'), (3, 'APPROVED')")
         for work_id in (2, 3):
             c.execute('INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state, details_json) VALUES(?, ?, ?, ?, ?)',
@@ -96,6 +101,11 @@ def _blocked_transfer(downloads, entered, cleaning, release):
 @pytest.mark.asyncio
 async def test_local_slot_retained_through_actual_stop_cleanup(tmp_path):
     db, _, work_id = await prepare(tmp_path)
+    with db.connection() as c:
+        # The contract under test is that a stopped-but-not-cleaned attempt keeps
+        # *its* slot; one slot makes that observable (R109 made it a setting).
+        c.execute("INSERT INTO archive_settings(key, value) "
+                  "VALUES('download_concurrency', '1')")
     session = WorkerSession(db)
     await session.start()
     entered, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()

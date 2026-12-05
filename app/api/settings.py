@@ -82,7 +82,13 @@ from app.candidates.parse_rules import (
     ARCHIVE_FORMATS as PARSE_ARCHIVE_FORMATS,
     DEFAULT_PARSE_RULES,
 )
-from app.downloads.models import AUTO_DOWNLOAD_PROVIDERS
+from app.downloads.models import (
+    AUTO_DOWNLOAD_PROVIDERS,
+    MAX_DOWNLOAD_CONCURRENCY,
+    MAX_QUEUE_ADMISSION_LIMIT,
+    MIN_DOWNLOAD_CONCURRENCY,
+    MIN_QUEUE_ADMISSION_LIMIT,
+)
 from app.archive.service import (
     MAX_AI_BATCH_SIZE,
     MAX_AI_CONCURRENCY,
@@ -364,6 +370,20 @@ async def _archive_section(request: Request) -> dict[str, Any]:
         "torrent_enabled": deps.optional_service(request, "torrent_service")
         is not None,
         "auto_pack_after_download": await service.auto_pack_after_download(),
+        # R109: the two queue numbers, read together because they are one
+        # decision about how much work this deployment will hold.
+        "queue": {
+            "download_concurrency": (await service.queue_concurrency())[0],
+            "admission_limit": (await service.queue_concurrency())[1],
+            "concurrency_bounds": {
+                "minimum": MIN_DOWNLOAD_CONCURRENCY,
+                "maximum": MAX_DOWNLOAD_CONCURRENCY,
+            },
+            "admission_bounds": {
+                "minimum": MIN_QUEUE_ADMISSION_LIMIT,
+                "maximum": MAX_QUEUE_ADMISSION_LIMIT,
+            },
+        },
         # R104: the preview-page count policy, with its own labels. Written here
         # rather than in the template because the wording is the vocabulary for a
         # decision, and a second copy in the page would drift.

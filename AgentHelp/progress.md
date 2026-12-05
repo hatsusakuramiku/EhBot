@@ -8066,3 +8066,23 @@ The settings page exposes 「种子并发数」 with the same bounds. Newly adde
 **Verification.** A ten-file regression batch across queue budgets, worker sessions, downloads, activity, page-count confirmation, API domains, v2 tasks, observability, the artifact pipeline and the queue-control contracts. Linux container run of the queue files green. Version stays `0.3.0rc14`; schema `045`; no push, tag or release.
 
 **Why not the supervisor yet.** The proposal's `app/runtime/supervisor.py` was meant to收编 the eleven `asyncio.create_task` loops into one registry with per-job backoff. Doing that in the same commit as the state-machine changes would make the diff untestable by inspection, and the loops' intervals are each load-bearing (1 s queue operation pass, 15 s torrent poll, 30 min sweep). The registry is the first item of R109's scope now, where it can be judged on its own.
+## R109 — 下载并发、准入上限与设置面板（0.3.0rc14 / schema046，2026-12-05）
+
+**Scope.** `QUEUE_V3_PROPOSAL.md` §6, the operator-visible half of 「并发与公平」. Two limits became settings, and the worker stopped being a single file.
+
+**Concurrency.** `local_available()` used to return False the moment any row was DOWNLOADING, so one slow book held the whole queue; `_run_worker` awaited each delivery before claiming the next, which enforced the same thing from the other side. Now:
+
+* `download_concurrency` (default 2, 1–8) is read per claim from `archive_settings`;
+* `local_available(..., limit=)` counts in-flight DOWNLOADING rows (skipping ones whose session is gone, which the reclaim owns) plus attempts still cleaning up under STOPPING, and admits while `in_use < limit`;
+* `_run_worker` keeps a dict of running attempts, claims until the limit is reached, and waits on whichever finishes first. A task that raises is logged and dropped rather than killing the loop; `_process_one` stays for the tests that drive one pass.
+* The packer keeps its single slot -- it is CPU-bound, and a second 7-Zip on the same volume is not a queue problem.
+
+**Admission.** `queue_admission_limit` (default 500, 0 disables) is checked when a *new* row would be inserted: an unattended deployment could approve faster than it drained, and a backlog a week deep is a symptom rather than a queue. Reviving an existing row (retry, switch-source) is exempt: it is the same work.
+
+**Settings.** Both live in `archive_settings` under a new `queue` scope (migration 046 registers the scope and both fields, so the shared command can write them), and 设置 › 归档 grew a 「下载并发与排队上限」 panel. Invalid values are refused with their bound.
+
+**Tests.** `tests/integration/test_queue_concurrency.py`: the pair round-trips and refuses 0 / −1 (leaving the stored pair untouched); two claims succeed at `concurrency=2` and the third waits until one parks; the admission ceiling refuses a third enqueue with `QUEUE_FULL` and zero disables it; and the worker really runs two deliveries at once (a barrier that only releases after both are inside the provider boundary). **4 passed.**
+
+**Verification.** A twelve-file regression batch, with three existing tests updated where they encoded 「exactly one slot」 as a constant: the two shared-slot tests now pin `download_concurrency=1`, and the read-model budget runs on a bare service because the app's own background loops were counted alongside it. Linux container run of the queue files green. Version stays `0.3.0rc14`; schema `046`; no push, tag or release.
+
+**Not done in this phase.** The `app/runtime/supervisor.py` registry (the eleven `asyncio.create_task` loops still own their own intervals) and provider-level deficit round-robin. Both are in the proposal; both change timing or ordering across every background job, and neither is worth folding into a diff that already changes how many deliveries run at once. They are the first candidates for a later phase.
