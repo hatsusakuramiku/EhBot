@@ -150,12 +150,20 @@ def fast_schema_template(tmp_path_factory: pytest.TempPathFactory) -> Iterator[N
         # not travel with it and the copy would open with an empty log.
         connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
+    import app.db.database as database_module
+
+    real_migrations = Path(database_module.__file__).with_name("migrations").resolve()
+
     async def initialize(self: Database) -> None:
-        # No `self.initialized` shortcut: a migration test deletes a row from
-        # `schema_migrations` and calls `initialize()` a second time to prove the
-        # upgrade path, and an early return here silently skipped it -- the first
-        # version of this fixture made two migration tests fail exactly that way.
-        if self.path.exists() and self.path.stat().st_size > 0:
+        # A migration test points `database_module.__file__` at a directory of
+        # older `.sql` files to build a 038 database; copying the session
+        # template would hand it a current schema instead, and the upgrade it is
+        # about to test would already have happened.
+        migrations = Path(database_module.__file__).with_name("migrations").resolve()
+        if (
+            migrations != real_migrations
+            or (self.path.exists() and self.path.stat().st_size > 0)
+        ):
             await original(self)
             self.initialized = True
             return
