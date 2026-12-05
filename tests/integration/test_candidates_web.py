@@ -13,7 +13,10 @@ from app.db.database import Database
 from app.main import create_app
 from tests.ingest_admission import permit_all_message_types
 from tests.work_commands import observed_review, observed_review_form
-from tests.integration.test_review_actions import seed_candidate as seed_review_candidate
+from tests.integration.test_review_actions import (
+    give_preview_page,
+    seed_candidate as seed_review_candidate,
+)
 from tests.telegram_accounts import bot_transport
 from tests.integration.markup import (
     gated_targets,
@@ -575,6 +578,7 @@ def test_quick_approve_returns_to_the_tab_it_was_fired_from(
             database, update_id=340, message_id=100, title="Inline Approve"
         )
     )
+    give_preview_page(database, candidate_id)
     set_status(database, candidate_id, "NEEDS_INFO")
 
     with TestClient(create_app(settings, telegram_transport=bot_transport()), follow_redirects=False) as client:
@@ -608,6 +612,7 @@ def test_quick_approve_without_a_tab_still_lands_on_the_detail_page(
             database, update_id=341, message_id=101, title="Detail Approve"
         )
     )
+    give_preview_page(database, candidate_id)
 
     with TestClient(create_app(settings, telegram_transport=bot_transport()), follow_redirects=False) as client:
         authenticate(client, settings)

@@ -13,6 +13,8 @@ and which one reads better depends on the call site.
 
 from __future__ import annotations
 
+import hashlib
+from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
@@ -43,6 +45,26 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
 
 
+@lru_cache(maxsize=1)
+def asset_stamp() -> str:
+    """A short hash of the assets that change when this code changes.
+
+    Browsers cache `/static/ui.css` and `/static/ui.js` by path, and a query
+    string is the only cache key they honour without a build step. The project
+    version cannot serve as that key: it is frozen between releases, so an
+    upgraded deployment would keep serving the old sheet from cache.
+
+    Vendor files are already named for their version, so they are excluded.
+    """
+    digest = hashlib.sha256()
+    for name in ("ui.css", "ui.js", "realtime.js", "metadata.js"):
+        try:
+            digest.update((STATIC_DIR / name).read_bytes())
+        except OSError:  # an asset missing in a trimmed image must not break boot
+            continue
+    return digest.hexdigest()[:12]
+
+
 def build_templates() -> Jinja2Templates:
     """Build the environment, with the shell context and the status vocabulary.
 
@@ -61,6 +83,9 @@ def build_templates() -> Jinja2Templates:
 
     templates.env.globals["new_command_key"] = lambda: uuid4().hex
     templates.env.globals["url_for"] = local_url_for
+    # Cache-busting key for the two assets that change with this code; see the
+    # docstring for why it is a content hash rather than the project version.
+    templates.env.globals["asset_stamp"] = asset_stamp
     # Labels, tones and provider names come from `app.api.status`, so a state
     # reads the same in a template as it does in a JSON response.
     templates.env.filters["status_label"] = status_label

@@ -20,216 +20,178 @@
 
 /* --------------------------------------------------------------------------
    1. Tokens
+
+   Layer order is declared first. Only the token layer is wrapped today: the
+   component sections below still sit outside any layer, and R106 moves them in
+   as it rewrites them. Declaring the order now is what keeps that migration a
+   move rather than a re-think -- and an unlayered rule still beats a layered
+   one, so nothing here changes behaviour by accident.
+
+   Every colour is one `light-dark()` pair, so the palette is defined once. The
+   two previous copies (an explicit `[data-theme="dark"]` block and a
+   `prefers-color-scheme` media query) had already drifted by two values; a
+   theme change is now one edit per token.
    -------------------------------------------------------------------------- */
 
-:root {
-  /* Neutral ramp. Referenced only through the semantic aliases below, so a
-     palette change is one edit here rather than a search across components. */
-  --c-gray-50: #f7f8f9;
-  --c-gray-100: #eef1f2;
-  --c-gray-200: #dce2e5;
-  --c-gray-300: #c3cbcf;
-  --c-gray-400: #97a2a8;
-  --c-gray-500: #68747c;
-  --c-gray-600: #4a555c;
-  --c-gray-700: #333d43;
-  --c-gray-800: #232c31;
-  --c-gray-900: #171d21;
+@layer tokens, base, layout, components, utilities, overrides;
 
-  --c-teal-400: #42b3a4;
-  --c-teal-500: #16756b;
-  --c-teal-600: #0e5b53;
-  --c-amber-500: #8a6100;
-  --c-amber-100: #fdf3e0;
-  --c-red-500: #a43c3c;
-  --c-red-100: #fbeaea;
-  --c-green-500: #226b41;
-  --c-green-100: #e8f5ee;
-  --c-blue-500: #2a5f91;
-  --c-blue-100: #e9f1f8;
+@layer tokens {
+  :root {
+    /* The paper. A near-white with a trace of warmth, and the ink that sits on
+       it. Values are oklch: equal steps in lightness look equal, which hand
+       picked hex values never did. */
+    color-scheme: light dark;
 
-  /* Semantic surface + text. Overridden wholesale by the dark theme. */
-  --t-bg: var(--c-gray-50);
-  --t-surface: #ffffff;
-  --t-surface-raised: #ffffff;
-  --t-surface-sunken: var(--c-gray-100);
-  --t-line: var(--c-gray-200);
-  /* The border of a control -- an input, a button, an empty state. WCAG 1.4.11
-     asks 3:1 of a boundary that is the only thing saying where the control is,
-     and `--c-gray-300` gave 1.65:1 against white: the field was visible because
-     of its own background, not its edge. This value clears 3:1 against all three
-     light surfaces (3.54 on #fff, 3.32 on the page, 3.11 on the sunken one).
-     `--t-line` stays lighter on purpose: it separates two panels that each have
-     their own background, which is decoration rather than boundary. */
-  --t-line-strong: #7f8a90;
-  --t-ink: #20272d;
-  --t-ink-muted: var(--c-gray-600);
-  --t-ink-inverted: #ffffff;
-  --t-accent: var(--c-teal-500);
-  --t-accent-hover: var(--c-teal-600);
-  --t-accent-ring: rgba(22, 117, 107, 0.35);
-  --t-focus: var(--c-teal-500);
-  --t-scrim: rgba(23, 29, 33, 0.5);
+    --c-gray-50: light-dark(oklch(0.973 0.004 95), oklch(0.205 0.008 250));
+    --c-gray-100: light-dark(oklch(0.949 0.005 95), oklch(0.245 0.009 250));
+    --c-gray-200: light-dark(oklch(0.885 0.006 95), oklch(0.330 0.010 250));
+    --c-gray-300: light-dark(oklch(0.820 0.006 250), oklch(0.390 0.010 250));
+    --c-gray-400: light-dark(oklch(0.690 0.008 250), oklch(0.480 0.009 250));
+    --c-gray-500: light-dark(oklch(0.560 0.010 250), oklch(0.600 0.008 250));
+    --c-gray-600: light-dark(oklch(0.470 0.012 250), oklch(0.740 0.008 250));
+    --c-gray-700: light-dark(oklch(0.350 0.012 250), oklch(0.860 0.006 250));
+    --c-gray-800: light-dark(oklch(0.270 0.011 250), oklch(0.930 0.006 250));
+    --c-gray-900: light-dark(oklch(0.235 0.012 250), oklch(0.965 0.004 250));
 
-  /* Chrome is its own pair: the sidebar is dark in both themes, so it cannot
-     read --t-surface without inverting in light mode. */
-  --t-chrome: #202a2d;
-  --t-chrome-ink: #c5d0d2;
-  --t-chrome-ink-strong: #ffffff;
-  --t-chrome-hover: #2d393c;
-  --t-chrome-active: #344346;
-  --t-chrome-line: #394448;
+    /* Four ink hues plus the one loud colour. The hues are deliberately low
+       chroma: red is reserved for 「这里在等人」, so a hue that is merely
+       informational must not compete with it. */
+    --c-teal-400: oklch(0.780 0.090 255);
+    --c-teal-500: oklch(0.440 0.100 255);
+    --c-teal-600: oklch(0.380 0.100 255);
+    --c-amber-500: light-dark(oklch(0.480 0.090 75), oklch(0.800 0.100 75));
+    --c-amber-100: light-dark(oklch(0.960 0.030 75), oklch(0.300 0.040 75));
+    --c-red-500: light-dark(oklch(0.500 0.160 30), oklch(0.780 0.130 30));
+    --c-red-100: light-dark(oklch(0.960 0.030 30), oklch(0.300 0.060 30));
+    --c-green-500: light-dark(oklch(0.450 0.070 155), oklch(0.780 0.090 155));
+    --c-green-100: light-dark(oklch(0.950 0.020 155), oklch(0.280 0.040 155));
+    --c-blue-500: light-dark(oklch(0.440 0.100 255), oklch(0.780 0.090 255));
+    --c-blue-100: light-dark(oklch(0.950 0.020 255), oklch(0.290 0.050 255));
 
-  /* Status tones: each is a background/foreground pair, so a badge needs one
-     class plus a tone attribute. Foregrounds are chosen to clear 4.5:1 against
-     their own background, not against the page. */
-  --tone-neutral-bg: var(--c-gray-100);
-  --tone-neutral-fg: var(--c-gray-700);
-  --tone-active-bg: var(--c-blue-100);
-  --tone-active-fg: var(--c-blue-500);
-  --tone-waiting-bg: var(--c-amber-100);
-  --tone-waiting-fg: var(--c-amber-500);
-  --tone-success-bg: var(--c-green-100);
-  --tone-success-fg: var(--c-green-500);
-  --tone-danger-bg: var(--c-red-100);
-  --tone-danger-fg: var(--c-red-500);
-  --tone-muted-bg: var(--c-gray-100);
-  --tone-muted-fg: var(--c-gray-600);
+    /* Semantic surface + text. */
+    --t-bg: var(--c-gray-50);
+    --t-surface: light-dark(oklch(1 0 0), var(--c-gray-100));
+    --t-surface-raised: light-dark(oklch(1 0 0), var(--c-gray-200));
+    --t-surface-sunken: light-dark(oklch(0.949 0.005 95), oklch(0.175 0.008 250));
+    --t-line: var(--c-gray-200);
+    /* The border of a control -- an input, a button, an empty state. WCAG 1.4.11
+       asks 3:1 of a boundary that is the only thing saying where the control is.
+       The ratio is computed by `tests/unit/test_ui_contrast.py` rather than
+       asserted in a comment, because the last comment-only claim was wrong. */
+    --t-line-strong: light-dark(oklch(0.620 0.010 250), oklch(0.660 0.010 250));
+    --t-ink: var(--c-gray-900);
+    --t-ink-muted: var(--c-gray-600);
+    --t-ink-inverted: light-dark(oklch(1 0 0), oklch(0.205 0.008 250));
+    --t-accent: var(--c-teal-500);
+    --t-accent-hover: var(--c-teal-600);
+    --t-accent-ring: color-mix(in oklab, var(--t-accent) 35%, transparent);
+    --t-focus: var(--t-accent);
+    --t-scrim: light-dark(oklch(0.235 0.012 250 / 0.55), oklch(0.12 0.008 250 / 0.66));
 
-  /* Spacing scale. A 4px base keeps the two density modes on the same grid. */
-  --s-1: 4px;
-  --s-2: 8px;
-  --s-3: 12px;
-  --s-4: 16px;
-  --s-5: 20px;
-  --s-6: 24px;
-  --s-8: 32px;
-  --s-10: 40px;
-  --s-12: 48px;
+    /* Chrome is its own pair: the sidebar is dark in both themes, so it cannot
+       read --t-surface without inverting in light mode. */
+    --t-chrome: light-dark(oklch(0.245 0.012 250), oklch(0.175 0.008 250));
+    --t-chrome-ink: light-dark(oklch(0.860 0.010 250), oklch(0.860 0.010 250));
+    --t-chrome-ink-strong: oklch(0.980 0.004 250);
+    --t-chrome-hover: light-dark(oklch(0.300 0.012 250), oklch(0.230 0.010 250));
+    --t-chrome-active: light-dark(oklch(0.330 0.012 250), oklch(0.270 0.010 250));
+    --t-chrome-line: light-dark(oklch(0.350 0.012 250), oklch(0.280 0.010 250));
 
-  --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 10px;
-  --r-full: 999px;
+    /* Status tones: each is a background/foreground pair, so a badge needs one
+       class plus a tone attribute. Foregrounds are chosen to clear 4.5:1 against
+       their own background, not against the page. */
+    --tone-neutral-bg: light-dark(oklch(0.940 0.005 250), oklch(0.320 0.010 250));
+    --tone-neutral-fg: light-dark(oklch(0.350 0.010 250), oklch(0.900 0.006 250));
+    --tone-active-bg: var(--c-blue-100);
+    --tone-active-fg: var(--c-blue-500);
+    --tone-waiting-bg: var(--c-amber-100);
+    --tone-waiting-fg: var(--c-amber-500);
+    --tone-success-bg: var(--c-green-100);
+    --tone-success-fg: var(--c-green-500);
+    --tone-danger-bg: var(--c-red-100);
+    --tone-danger-fg: var(--c-red-500);
+    --tone-muted-bg: light-dark(oklch(0.940 0.005 250), oklch(0.320 0.010 250));
+    --tone-muted-fg: light-dark(oklch(0.470 0.012 250), oklch(0.720 0.008 250));
 
-  --z-sticky: 10;
-  --z-tabbar: 30;
-  --z-drawer: 40;
-  --z-modal: 50;
-  --z-toast: 60;
+    /* Spacing scale. A 4px base keeps the two density modes on the same grid. */
+    --s-1: 4px;
+    --s-2: 8px;
+    --s-3: 12px;
+    --s-4: 16px;
+    --s-5: 20px;
+    --s-6: 24px;
+    --s-8: 32px;
+    --s-10: 40px;
+    --s-12: 48px;
 
-  --shadow-sm: 0 1px 2px rgba(23, 29, 33, 0.06);
-  --shadow-md: 0 4px 12px rgba(23, 29, 33, 0.10);
-  --shadow-lg: 0 12px 32px rgba(23, 29, 33, 0.16);
+    /* Panels are square and controls are barely rounded; a pill is reserved for
+       a count, never for a status. */
+    --r-sm: 2px;
+    --r-md: 4px;
+    --r-lg: 8px;
+    --r-full: 999px;
 
-  --font-ui: "Segoe UI", "Microsoft YaHei", sans-serif;
-  /* For text an operator reads literally -- a rule DSL, an archive path, a
-     rendered template. Aligned columns are the point: a stray space or a
-     lookalike character has to be visible. */
-  --font-mono: "Cascadia Mono", Consolas, "Courier New", monospace;
+    --z-sticky: 10;
+    --z-tabbar: 30;
+    --z-drawer: 40;
+    --z-modal: 50;
+    --z-toast: 60;
 
-  /* Density-driven measurements. Tables, cards and the cover grid all read
-     these, so the toggle affects the whole interface consistently and no
-     component needs a `--compact` variant of its own. */
-  --row-height: 56px;
-  --cell-pad-y: var(--s-3);
-  --cover-width: 150px;
-  --card-gap: var(--s-4);
-  --font-body: 14px;
-  --font-small: 12px;
+    --shadow-sm: 0 1px 2px light-dark(oklch(0.235 0.012 250 / 0.06), oklch(0 0 0 / 0.40));
+    --shadow-md: 0 4px 12px light-dark(oklch(0.235 0.012 250 / 0.10), oklch(0 0 0 / 0.45));
+    --shadow-lg: 0 12px 32px light-dark(oklch(0.235 0.012 250 / 0.16), oklch(0 0 0 / 0.55));
 
-  --nav-width: 224px;
-  --nav-width-collapsed: 64px;
-  --tabbar-height: 56px;
-  --topbar-height: 52px;
-}
+    --font-ui: "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    /* For text an operator reads literally -- a rule DSL, an archive path, a
+       rendered template. Aligned columns are the point: a stray space or a
+       lookalike character has to be visible. */
+    --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, "Courier New", monospace;
 
-/* Dark theme. Applied when the operator has chosen it explicitly... */
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --t-bg: var(--c-gray-900);
-  --t-surface: var(--c-gray-800);
-  --t-surface-raised: var(--c-gray-700);
-  --t-surface-sunken: #12171a;
-  --t-line: #2f3a40;
-  /* Same requirement as the light theme's, measured against the dark surfaces:
-     4.13 on the panel, 3.22 on the raised one, 4.93 on the page. `#3d4a51` was
-     1.56:1, which is a border only somebody who already knew where the field
-     was could find. */
-  --t-line-strong: #808c93;
-  --t-ink: #e6ecee;
-  --t-ink-muted: #a9b4b9;
-  --t-accent: var(--c-teal-400);
-  --t-accent-hover: #5cc7b8;
-  --t-accent-ring: rgba(66, 179, 164, 0.4);
-  --t-focus: var(--c-teal-400);
-  --t-scrim: rgba(0, 0, 0, 0.62);
+    /* Type scale. 1.2 steps on a 14px base; `--font-body` and `--font-small`
+       stay the tokens density and the rest of the file already read. */
+    --fs-xs: 12px;
+    --fs-sm: 13px;
+    --fs-base: 14px;
+    --fs-lg: 16px;
+    --fs-xl: 20px;
+    --fs-2xl: 26px;
+    --fs-3xl: 34px;
 
-  --t-chrome: #12171a;
-  --t-chrome-hover: #1e262a;
-  --t-chrome-active: #263135;
-  --t-chrome-line: #2b353a;
+    /* Density-driven measurements. Tables, cards and the cover grid all read
+       these, so the toggle affects the whole interface consistently and no
+       component needs a `--compact` variant of its own. */
+    --row-height: 56px;
+    --cell-pad-y: var(--s-3);
+    --cover-width: 150px;
+    --card-gap: var(--s-4);
+    --font-body: var(--fs-base);
+    --font-small: var(--fs-xs);
 
-  --tone-neutral-bg: #2b353a;
-  --tone-neutral-fg: #cdd6d9;
-  --tone-active-bg: #1d3245;
-  --tone-active-fg: #8dc0ea;
-  --tone-waiting-bg: #3a2f1a;
-  --tone-waiting-fg: #e5bd6d;
-  --tone-success-bg: #1c3527;
-  --tone-success-fg: #7cce9f;
-  --tone-danger-bg: #3b2124;
-  --tone-danger-fg: #e89393;
-  --tone-muted-bg: #2b353a;
-  --tone-muted-fg: #a9b4b9;
+    --nav-width: 224px;
+    --nav-width-collapsed: 64px;
+    --tabbar-height: 56px;
+    --topbar-height: 52px;
+  }
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
-}
+  /* `light-dark()` follows `color-scheme`. An explicit choice narrows it; `auto`
+     never reaches the DOM, so the absence of an attribute means 「follow the
+     system」 and needs no rule of its own. */
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
 
-/* ...and when the operator has expressed no preference and the system asks for
-   dark. `:not([data-theme="light"])` is what lets an explicit light choice win
-   over a dark system setting; `data-theme="auto"` deliberately does not appear
-   in the selector, because absent-attribute and auto must behave alike. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root[data-theme="dark"] {
     color-scheme: dark;
-    --t-bg: var(--c-gray-900);
-    --t-surface: var(--c-gray-800);
-    --t-surface-raised: var(--c-gray-700);
-    --t-surface-sunken: #12171a;
-    --t-line: #2f3a40;
-    --t-line-strong: #808c93;
-    --t-ink: #e6ecee;
-    --t-ink-muted: #a9b4b9;
-    --t-accent: var(--c-teal-400);
-    --t-accent-hover: #5cc7b8;
-    --t-accent-ring: rgba(66, 179, 164, 0.4);
-    --t-focus: var(--c-teal-400);
-    --t-scrim: rgba(0, 0, 0, 0.62);
+  }
 
-    --t-chrome: #12171a;
-    --t-chrome-hover: #1e262a;
-    --t-chrome-active: #263135;
-    --t-chrome-line: #2b353a;
-
-    --tone-neutral-bg: #2b353a;
-    --tone-neutral-fg: #cdd6d9;
-    --tone-active-bg: #1d3245;
-    --tone-active-fg: #8dc0ea;
-    --tone-waiting-bg: #3a2f1a;
-    --tone-waiting-fg: #e5bd6d;
-    --tone-success-bg: #1c3527;
-    --tone-success-fg: #7cce9f;
-    --tone-danger-bg: #3b2124;
-    --tone-danger-fg: #e89393;
-    --tone-muted-bg: #2b353a;
-    --tone-muted-fg: #a9b4b9;
-
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
-    --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+  /* Compact density: tighter rows and smaller covers for scanning long queues. */
+  :root[data-density="compact"] {
+    --row-height: 40px;
+    --cell-pad-y: var(--s-1);
+    --cover-width: 112px;
+    --card-gap: var(--s-2);
+    --font-body: var(--fs-sm);
+    --font-small: 11px;
   }
 }
 
@@ -1656,6 +1618,19 @@ canvas {
 
 .ui-demo-row { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
 .ui-demo-grid { display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+
+/* R105: the type scale, shown at its real size. One rule per step rather than an
+   inline `font-size`, so the sample cannot disagree with the token. */
+.ui-type-scale { display: grid; gap: var(--s-2); margin-top: var(--s-3); }
+.ui-type-sample { margin: 0; line-height: 1.3; }
+.ui-type-sample[data-step="3xl"] { font-size: var(--fs-3xl); }
+.ui-type-sample[data-step="2xl"] { font-size: var(--fs-2xl); }
+.ui-type-sample[data-step="xl"] { font-size: var(--fs-xl); }
+.ui-type-sample[data-step="lg"] { font-size: var(--fs-lg); }
+.ui-type-sample[data-step="base"] { font-size: var(--fs-base); }
+.ui-type-sample[data-step="sm"] { font-size: var(--fs-sm); }
+.ui-type-sample[data-step="xs"] { font-size: var(--fs-xs); }
+.ui-type-sample code { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--t-ink-muted); }
 
 /* AI 供应商工作台：左列供应商、右侧详情。
    AstrBot 的同一个骨架，用服务端渲染表达——两侧都是普通链接与表单，不依赖

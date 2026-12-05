@@ -38,6 +38,10 @@ JOB_STATES: tuple[str, ...] = (
     "PENDING",
     "DOWNLOADING",
     "WAITING_TORRENT",
+    # R104: parked on the page-count question. In the gallery for the same reason
+    # every other state is -- the test below asserts each label in `status.py`
+    # reaches this page.
+    "WAITING_CONFIRMATION",
     "PAUSED",
     "STOPPING",
     "COMPLETED",
@@ -49,6 +53,19 @@ JOB_STATES: tuple[str, ...] = (
     "CONVERSION_WAITING_PASSWORD",
     "CONVERSION_WAITING_PATH",
     "CONVERSION_FAILED",
+)
+
+#: R105: the type scale, rendered so a size change is visible on this page rather
+#: than only in the stylesheet. The step name is also the `data-step` the CSS
+#: hooks, so the sample cannot drift from the token it claims to show.
+TYPE_SCALE: tuple[dict[str, str], ...] = (
+    {"step": "3xl", "label": "页面标题"},
+    {"step": "2xl", "label": "区块标题"},
+    {"step": "xl", "label": "面板标题"},
+    {"step": "lg", "label": "强调正文"},
+    {"step": "base", "label": "正文"},
+    {"step": "sm", "label": "紧凑正文"},
+    {"step": "xs", "label": "注脚"},
 )
 
 CONNECTION_STATES: tuple[str, ...] = (
@@ -213,6 +230,7 @@ def ui_kit_context() -> dict[str, Any]:
         "candidate_states": CANDIDATE_STATES,
         "job_states": JOB_STATES,
         "connection_states": CONNECTION_STATES,
+        "type_scale": TYPE_SCALE,
         "providers": PROVIDERS,
         "downloaded_pack_views": DOWNLOADED_PACK_VIEWS,
         "columns": TABLE_COLUMNS,

@@ -81,6 +81,20 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "/login", "/logout", "/administrator", "/change-password", "/settings/passwords",
         }:
             response.headers["Cache-Control"] = "no-store"
+        elif path.startswith("/static/"):
+            # R105: the two assets that change with the code carry a content
+            # stamp (`?v=`), and the vendored builds are named for their version,
+            # so a long cache is honest rather than a stale-sheet trap. Anything
+            # else under /static (the mark, the placeholder) is not stamped and
+            # gets a short one so a replacement still propagates.
+            stamped = path.endswith(
+                ("/ui.css", "/ui.js", "/realtime.js", "/metadata.js")
+            ) or path.startswith("/static/vendor/")
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable"
+                if stamped
+                else "public, max-age=3600"
+            )
         for name, value in SECURITY_HEADERS.items():
             if name == "Content-Security-Policy":
                 try:

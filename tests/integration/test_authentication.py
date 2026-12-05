@@ -91,7 +91,9 @@ def test_root_path_is_included_in_generated_web_urls(tmp_path: Path) -> None:
         login_page = client.get("/login")
 
     assert redirect.headers["location"] == "/ehbot/login"
-    assert 'href="/ehbot/static/ui.css"' in login_page.text
+    # R105 appends a cache-busting stamp: the stylesheet path is stable, the
+    # query string changes when its contents do.
+    assert 'href="/ehbot/static/ui.css?v=' in login_page.text
 
 
 def test_login_rejects_invalid_csrf_token(tmp_path: Path) -> None:

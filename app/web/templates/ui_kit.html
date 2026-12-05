@@ -40,6 +40,18 @@
   <p class="ui-hint">候选队列的六个状态、已下载内容的五个分区与设置的多个分节共用这一组件，因此它们是一个域而不是十几个页面。</p>
 </section>
 
+<section class="ui-section" aria-labelledby="s-type">
+  <h2 class="ui-section-title" id="s-type">排版与令牌</h2>
+  <div class="ui-panel">
+    <p class="ui-hint" style="margin-top: 0">尺度按 1.2 递增，令牌名即 <code>--fs-*</code>。浅色/深色来自同一份 <code>light-dark()</code> 定义，切右上角主题即可对照。</p>
+    <div class="ui-type-scale">
+      {% for step in demo.type_scale %}
+      <p class="ui-type-sample" data-step="{{ step.step }}"><code>--fs-{{ step.step }}</code> {{ step.label }}</p>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
 <section class="ui-section" aria-labelledby="s-badge">
   <h2 class="ui-section-title" id="s-badge">状态徽章</h2>
   <div class="ui-panel">

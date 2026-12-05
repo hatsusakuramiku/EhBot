@@ -62,12 +62,12 @@
       not inside the content column. 5xx keeps the default too -- a stack trace is
       not a page. -#}
   <meta name="htmx-config" content='{"responseHandling": [{"code": "204", "swap": false}, {"code": "[23]..", "swap": true}, {"code": "400", "swap": true, "error": true}, {"code": "409", "swap": true, "error": true}, {"code": "422", "swap": true, "error": true}, {"code": "428", "swap": true, "error": true}, {"code": "[45]..", "swap": false, "error": true}]}'>
-  <link rel="stylesheet" href="{{ url_for('static', path='/ui.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/ui.css') }}?v={{ asset_stamp }}">
   <script defer src="{{ url_for('static', path='/vendor/htmx-2.0.4.min.js') }}"></script>
   <script defer src="{{ url_for('static', path='/vendor/alpine-3.14.8.min.js') }}"></script>
-  <script defer src="{{ url_for('static', path='/ui.js') }}"></script>
-  <script defer src="{{ url_for('static', path='/realtime.js') }}"></script>
-  <script defer src="{{ url_for('static', path='/metadata.js') }}"></script>
+  <script defer src="{{ url_for('static', path='/ui.js') }}?v={{ asset_stamp }}"></script>
+  <script defer src="{{ url_for('static', path='/realtime.js') }}?v={{ asset_stamp }}"></script>
+  <script defer src="{{ url_for('static', path='/metadata.js') }}?v={{ asset_stamp }}"></script>
   {% block head %}{% endblock %}
 </head>
 <body class="ui-page">

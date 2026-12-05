@@ -34,7 +34,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', path='/ui.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/ui.css') }}?v={{ asset_stamp }}">
 </head>
 <body class="ui-page">
   <main class="ui-auth" id="main">
