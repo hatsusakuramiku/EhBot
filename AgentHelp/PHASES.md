@@ -249,6 +249,8 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 
 **R110 implemented (2026-12-05):** `0.3.0rc14 / schema047` (version unchanged). `queue_history_retention_days` (default 180, 0 = keep) plus a startup maintenance pass (`app/downloads/retention.py`) that prunes command receipts to seven days, deletes artefact-less old failures/cancellations, and runs `PRAGMA optimize`. The remaining roadmap items that were **not** done (supervisor registry, provider round-robin, `database.py`/`AGENTS.md` splits, popover menu, view transitions, inline-style sweep, removal retry, torrent deadline, step percentiles) are listed under 「未完成清单」 in `progress.md` R110.
 
+**R110 fixup implemented (2026-12-05):** `0.3.0rc14 / schema047` (version unchanged). A built-image smoke test (`docker build` + `docker run`) found two bugs the suite could not see: the asset stamp rendered a Python object into the login page, and the static `Cache-Control` branch never matched because the path was read after the mount rewrote it. Both fixed, both pinned by tests. It also surfaced a real R109 shutdown bug (`stop()` did not cancel spawned deliveries → `WORKER_EXECUTIONS_STILL_RUNNING` on a real SIGTERM), fixed with a regression test, and the 36 tests whose expectations predated R102–R110 were repaired. Acceptance: healthz/readyz 200, 12-hex stamp, immutable/1h/no-store cache headers, fresh DB at schema 47, `docker stop` exit 0. Details: `progress.md` 「R110 修补」.
+
 | 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
 |------|------------|--------|------|------|
 | R98 / P11 | 0.3.0rc14 / 2026-10-16 | Bounded approval rotation, thumbnail PENDING race fix, lock-free ComicInfo preparation, fair metadata synchronization | 131 focused tests passed | `progress.md` R98, `P11_REMAINING_DEFECTS_AUDIT.md` |
