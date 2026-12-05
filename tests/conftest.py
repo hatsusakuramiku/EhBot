@@ -197,6 +197,11 @@ def fast_sqlite_commits() -> Iterator[None]:
     def connect(self: Database):  # noqa: ANN202 - mirrors the patched signature
         connection = original(self)
         connection.execute("PRAGMA synchronous = OFF")
+        # `temp_store = MEMORY` keeps SQLite's spill files out of the system temp
+        # directory, which this host denies: two archive-scale tests (600 works,
+        # a 200-row page) failed with 「unable to open database file」 for no
+        # reason of their own until the spill had somewhere to go.
+        connection.execute("PRAGMA temp_store = MEMORY")
         return connection
 
     Database._connect = connect  # type: ignore[method-assign]
