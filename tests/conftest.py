@@ -151,8 +151,10 @@ def fast_schema_template(tmp_path_factory: pytest.TempPathFactory) -> Iterator[N
         connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     async def initialize(self: Database) -> None:
-        if self.initialized:
-            return
+        # No `self.initialized` shortcut: a migration test deletes a row from
+        # `schema_migrations` and calls `initialize()` a second time to prove the
+        # upgrade path, and an early return here silently skipped it -- the first
+        # version of this fixture made two migration tests fail exactly that way.
         if self.path.exists() and self.path.stat().st_size > 0:
             await original(self)
             self.initialized = True

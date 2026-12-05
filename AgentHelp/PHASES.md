@@ -251,6 +251,10 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 
 **R110 fixup implemented (2026-12-05):** `0.3.0rc14 / schema047` (version unchanged). A built-image smoke test (`docker build` + `docker run`) found two bugs the suite could not see: the asset stamp rendered a Python object into the login page, and the static `Cache-Control` branch never matched because the path was read after the mount rewrote it. Both fixed, both pinned by tests. It also surfaced a real R109 shutdown bug (`stop()` did not cancel spawned deliveries → `WORKER_EXECUTIONS_STILL_RUNNING` on a real SIGTERM), fixed with a regression test, and the 36 tests whose expectations predated R102–R110 were repaired. Acceptance: healthz/readyz 200, 12-hex stamp, immutable/1h/no-store cache headers, fresh DB at schema 47, `docker stop` exit 0. Details: `progress.md` 「R110 修补」.
 
+**R112 implemented (2026-12-06):** `0.3.0rc14 / schema048` (version unchanged). Migration 048 adds `queue_fairness(provider, served_seq)`; the claim orders by `priority, served_seq, id`, so equal-priority work alternates between providers while priority still outranks fairness, and each claim bumps the served sequence inside the claim transaction. Regression also caught a self-inflicted break from the test-speed commit (`initialize()`'s early return skipped the migration tests), now fixed.
+
+**R111 implemented (2026-12-06):** `0.3.0rc14 / schema047` (version unchanged). `app/runtime/supervisor.py` owns seven process-level loops (crash → logged and retried on a 1/2/5/15/30/60 s backoff, deliberate stop recorded as such), and `GET /api/v1/runtime` reports each job's state, starts, failures, last error and retry delay. Per-account listeners stay with their owners.
+
 | 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
 |------|------------|--------|------|------|
 | R98 / P11 | 0.3.0rc14 / 2026-10-16 | Bounded approval rotation, thumbnail PENDING race fix, lock-free ComicInfo preparation, fair metadata synchronization | 131 focused tests passed | `progress.md` R98, `P11_REMAINING_DEFECTS_AUDIT.md` |
@@ -266,3 +270,5 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 | R108 | 0.3.0rc14 / 2026-12-05 | 状态机硬化：操作退避与 FAILED、180 秒停止期限、强制释放命令、崩溃重排退避、`queue_steps` 阶段耗时 | 队列回归批次 + 7 条新用例；Linux 容器 green | `progress.md` R108, `QUEUE_V3_PROPOSAL.md` |
 | R109 | 0.3.0rc14 / 2026-12-05 | 下载并发（默认 2）与排队上限（默认 500），`queue` 设置作用域（046）与归档页面板；worker 并行认领 | 346 条回归批次 + 4 条新用例；Linux 容器 green | `progress.md` R109, `QUEUE_V3_PROPOSAL.md` |
 | R110 | 0.3.0rc14 / 2026-12-05 | 有界增长：历史保留天数（默认 180）、启动期清理回执与无产物旧记录、`PRAGMA optimize`；未完成项在 progress R110 立项 | 312 条回归批次 + 4 条新用例；Linux 容器 green | `progress.md` R110, `QUEUE_V3_PROPOSAL.md` |
+| R111 | 0.3.0rc14 / 2026-12-06 | 后台循环收编：`Supervisor` 注册表（崩溃退避重启、三种结局）、七个进程级循环接管、`GET /api/v1/runtime` | 5 条新用例 + 174 条回归批次 | `progress.md` R111, `QUEUE_V3_PROPOSAL.md` |
+| R112 | 0.3.0rc14 / 2026-12-06 | 来源级公平轮转：迁移 048 `queue_fairness`，认领按 `priority, served_seq, id`，同优先级在来源间交替 | 4 条新用例 + 十文件队列批次 + 单测 1308 条 | `progress.md` R112, `QUEUE_V3_PROPOSAL.md` |

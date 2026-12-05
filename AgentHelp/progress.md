@@ -8157,3 +8157,18 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 **Tests.** `tests/integration/test_runtime_supervisor.py`：崩溃按退避重启且状态是 `backoff`、`last_error` 带异常类型；主动取消记 `stopped` 且失败数为 0；工厂返回记 `exited` 且不重启；真实应用的 `/api/v1/runtime` 列出全部七个 job 且字段齐备；未登录 401。**5 条通过。**
 
 **Verification.** 定向批次覆盖 API、队列、下载、会话、自动审批、种子、连接、产物与守卫测试。版本保持 `0.3.0rc14`，schema 不变（本阶段没有迁移），不推送、不打 tag。
+## R112 — 来源级公平轮转（0.3.0rc14 / schema048，2026-12-06）
+
+**Scope.** R110 未完成清单第二项。认领曾经是 `ORDER BY priority, id`，对所有来源一视同仁地 FIFO：一个来源排了一千个任务时，其它来源要等它排空才轮得到——「公平」只在只有一个来源时成立。
+
+**设计.** 迁移 048 建 `queue_fairness(provider, served_seq)`；认领改为 `ORDER BY priority, COALESCE(served_seq, 0), id`，即 **优先级优先、同优先级看谁最久没被服务、再按 id**。每次认领在同一个 `BEGIN IMMEDIATE` 事务里取 `MAX(served_seq)+1` 写回该来源，所以两个 worker 不会发出同一轮。升级时用窗口函数按历史 `updated_at` 回填，避免首次认领把所有来源都当成「从未服务」。
+
+**为什么是序号不是时间戳.** 第一版用 `CURRENT_TIMESTAMP`，第二次同秒认领时两个来源时间戳相同，`ORDER BY` 退化回 `id`，测试在第 4 次认领就抓到了（`TELEGRAPH, TELEGRAM_USER, TELEGRAPH, TELEGRAPH`）。序号没有这个精度问题，代价只是一列整数。
+
+**代价与边界.** 连接 `queue_fairness` 后认领不再能完全走索引顺序，会对待认领集合做一次有界排序；队列深度已被 R109 的准入上限限制在 500，这个排序是微秒级，不必为此把查询拆成三段。`EH_TORRENT` 仍受远端槽位约束，公平轮转不会绕过它。
+
+**Tests.** `tests/integration/test_queue_fairness.py`：两个来源同优先级时交替（`A,B,A,B`）；优先级压过公平（高优先级来源连续两次被选中）；认领写回序号；迁移建表。**4 条通过。**
+
+**顺带修掉的一个自伤.** R111 之后的那次测试提速（`3759ddd`）给 `Database.initialize` 加了 `self.initialized` 提前返回，结果 `test_database.py` 里两条「删掉 `schema_migrations` 一行再 initialize，验证升级路径」的用例被静默跳过迁移而失败。本批回归抓到了它：提前返回已删除，并留注释说明为什么不能加。
+
+**Verification.** 队列相关十文件批次（公平、预算、控制、下载、监督、可观测、并发、会话、页数确认、数据库）全绿；单测 1308 条 0 失败 35.2 秒。版本保持 `0.3.0rc14`，schema `048`，不推送、不打 tag。

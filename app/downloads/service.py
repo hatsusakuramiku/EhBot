@@ -1303,21 +1303,37 @@ class DownloadService:
                 return None
             remote_slot = remote_available(connection)
             row = connection.execute(
-                "SELECT id, candidate_id, provider, idempotency_key, "
-                "details_json, attempt_count FROM download_jobs "
-                "WHERE state = ? AND provider IN ("
+                "SELECT j.id, j.candidate_id, j.provider, j.idempotency_key, "
+                "j.details_json, j.attempt_count FROM download_jobs j "
+                "LEFT JOIN queue_fairness f ON f.provider = j.provider "
+                "WHERE j.state = ? AND j.provider IN ("
                 + ",".join("?" for _ in SUPPORTED_PROVIDERS)
-                + ") AND (? = 1 OR provider <> 'EH_TORRENT') "
-                "AND candidate_id NOT IN (SELECT candidate_id FROM queue_blocked_candidates) "
+                + ") AND (? = 1 OR j.provider <> 'EH_TORRENT') "
+                "AND j.candidate_id NOT IN (SELECT candidate_id FROM queue_blocked_candidates) "
                 # R108: a job requeued after a crash waits out its backoff. The
                 # column was written as NULL everywhere before, so this clause
                 # changes nothing for a job nothing has interrupted.
-                "AND (retry_at IS NULL OR retry_at <= CURRENT_TIMESTAMP) "
-                "ORDER BY priority, id LIMIT 1",
+                "AND (j.retry_at IS NULL OR j.retry_at <= CURRENT_TIMESTAMP) "
+                # R112: priority first, then the provider served longest ago, then
+                # id. Equal-priority work therefore alternates between providers
+                # instead of draining one source's backlog before touching another,
+                # and an urgent priority still outranks fairness.
+                "ORDER BY j.priority, COALESCE(f.served_seq, 0), j.id LIMIT 1",
                 (DOWNLOAD_STATE_PENDING, *SUPPORTED_PROVIDERS, int(remote_slot)),
             ).fetchone()
             if row is None:
                 return None
+            # R112: bump this provider's sequence so the next same-priority claim
+            # goes to whoever was served longest ago. Read inside the claim's
+            # IMMEDIATE transaction, so two workers cannot hand out the same turn.
+            next_seq = connection.execute(
+                "SELECT COALESCE(MAX(served_seq), 0) + 1 FROM queue_fairness"
+            ).fetchone()[0]
+            connection.execute(
+                "INSERT INTO queue_fairness(provider, served_seq) VALUES (?, ?) "
+                "ON CONFLICT(provider) DO UPDATE SET served_seq = excluded.served_seq",
+                (row[2], next_seq),
+            )
             connection.execute(
                 "UPDATE download_jobs SET state = ?, "
                 "lease_owner = 'worker', "
