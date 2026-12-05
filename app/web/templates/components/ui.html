@@ -237,46 +237,33 @@
   </div>
 {%- endmacro %}
 
-{# --------------------------------------------------------------- drawer #}
-
 {% macro drawer(id, title, side="right") -%}
-  {#- Alpine owns the open state. `x-trap` is not vendored, so focus is managed
-      by hand: `$watch('open')` moves it in when the drawer appears and back to
-      the trigger when it closes, and `@keydown.escape.window` closes it.
+  {#- A native `<dialog>` opened with `showModal()` (R106). The browser supplies
+      the four things this macro used to approximate: the top layer, a focus
+      trap, Escape, and `::backdrop`. `@close` returns focus to the trigger --
+      still the half that is easy to forget, because a modal dialog removes the
+      rest of the page from the tab order while it is open.
 
-      Returning focus is the half that is easy to forget and impossible to work
-      around: the drawer is teleported to the end of `<body>`, so a keyboard user
-      who closes it lands at the bottom of the document, having lost the row they
-      were working on. `open` is watched on the wrapper -- the panel itself is
-      inside `x-show`, and a watcher declared there does not exist to see the
-      close it is meant to react to. -#}
-  <div x-data="{ open: false, trigger: null }" x-id="['{{ id }}']"
-       x-init="$watch('open', function (value) {
-                 if (value) {
-                   $nextTick(function () {
-                     $refs.panel && $refs.panel.querySelector('[autofocus], button, a, input, select, textarea')?.focus();
-                   });
-                 } else if (trigger) {
-                   trigger.focus();
-                 }
-               })">
-    <button class="ui-btn" type="button" x-ref="trigger"
-            @click="trigger = $el; open = true"
-            :aria-expanded="open" aria-haspopup="dialog">{{ title }}</button>
-    <template x-teleport="body">
-      <div x-show="open" x-cloak @keydown.escape.window="open = false">
-        <div class="ui-scrim" @click="open = false"></div>
-        <aside class="ui-drawer" data-side="{{ side }}" role="dialog" aria-modal="true"
-               aria-label="{{ title }}" x-ref="panel">
-          <header class="ui-drawer-head">
-            <h2 class="ui-drawer-title">{{ title }}</h2>
-            <button class="ui-btn" data-variant="ghost" data-size="icon" type="button"
-                    @click="open = false" aria-label="关闭">✕</button>
-          </header>
-          <div class="ui-drawer-body">{{ caller() }}</div>
-        </aside>
-      </div>
-    </template>
+      The `id` still names the element even though nothing references it any
+      more: a page can open a drawer directly with
+      `document.getElementById(id).showModal()`, and Alpine's `x-ref` is scoped
+      to this one component, so two drawers on a page do not collide. -#}
+  <div x-data="{ trigger: null }">
+    <button class="ui-btn" type="button"
+            @click="trigger = $el; $refs.panel.showModal()"
+            :aria-expanded="$refs.panel ? $refs.panel.open : false"
+            aria-haspopup="dialog">{{ title }}</button>
+    <dialog class="ui-drawer" id="{{ id }}" data-side="{{ side }}"
+            aria-label="{{ title }}" x-ref="panel"
+            @close="trigger && trigger.focus()"
+            @click="if ($event.target === $el) $el.close()">
+      <header class="ui-drawer-head">
+        <h2 class="ui-drawer-title">{{ title }}</h2>
+        <button class="ui-btn" data-variant="ghost" data-size="icon" type="button"
+                @click="$refs.panel.close()" aria-label="关闭">✕</button>
+      </header>
+      <div class="ui-drawer-body">{{ caller() }}</div>
+    </dialog>
   </div>
 {%- endmacro %}
 
@@ -325,49 +312,44 @@
       was added to prevent. Closing returns focus to the trigger: the dialog is
       teleported to the end of `<body>`, so without this a keyboard user who
       cancels is left at the bottom of the document. -#}
-  <div x-data="{ open: false, trigger: null }"
-       x-init="$watch('open', function (value) {
-                 if (value) {
-                   $nextTick(function () { $refs.dismiss && $refs.dismiss.focus(); });
-                 } else if (trigger) {
-                   trigger.focus();
-                 }
-               })">
+  <div x-data="{ trigger: null }">
     <button class="ui-btn" {% if variant %}data-variant="{{ variant }}"{% endif %}
             {% if size %}data-size="{{ size }}"{% endif %}
             {% if hint %}title="{{ hint }}"{% endif %}
-            type="button" @click="trigger = $el; open = true">{{ label }}</button>
-    <template x-teleport="body">
-      <div x-show="open" x-cloak @keydown.escape.window="open = false">
-        <div class="ui-scrim" @click="open = false"></div>
-        <div class="ui-dialog" role="dialog" aria-modal="true" aria-labelledby="{{ dialog_id }}">
-          <div class="ui-dialog-panel" @click.outside="open = false">
-            <h2 class="ui-dialog-title" id="{{ dialog_id }}">{{ title }}</h2>
-            <p class="ui-dialog-body">{{ body }}</p>
-            <div class="ui-dialog-foot">
-              <button class="ui-btn" type="button" x-ref="dismiss" @click="open = false">取消</button>
-              {% if action %}
-                <form method="{{ method }}" action="{{ action }}"
-                      {% if swap %}hx-post="{{ action }}" hx-target="#main"
-                      hx-swap="innerHTML show:none"{% endif %}>
-                  {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
-                  {% for hidden_name, hidden_value in (hidden or {}).items() %}
-                  <input type="hidden" name="{{ hidden_name }}" value="{{ hidden_value }}">
-                  {% endfor %}
-                  <button class="ui-btn" data-variant="{{ confirm_variant }}" type="submit">{{ confirm_label }}</button>
-                </form>
-              {% elif form %}
-                <button class="ui-btn" data-variant="{{ confirm_variant }}" type="submit" form="{{ form }}"
-                        {% if field %}name="{{ field }}" value="{{ value }}"{% endif %}
-                        {% if formaction %}formaction="{{ formaction }}"{% endif %}>{{ confirm_label }}</button>
-              {% else %}
-                <button class="ui-btn" data-variant="{{ variant }}" type="button" @click="open = false">{{ confirm_label }}</button>
-              {% endif %}
-            </div>
-          </div>
+            type="button" @click="trigger = $el; $refs.dialog.showModal()">{{ label }}</button>
+    {#- Native modal (R106): the browser traps focus and closes on Escape, and
+        `autofocus` on 取消 is what puts the safe choice under the first Enter.
+        The dialog is no longer teleported, so `form=` and `formaction=` reach
+        the page's own form without a reconnection step. -#}
+    <dialog class="ui-dialog" x-ref="dialog" aria-labelledby="{{ dialog_id }}"
+            @close="trigger && trigger.focus()"
+            @click="if ($event.target === $el) $el.close()">
+      <div class="ui-dialog-panel">
+        <h2 class="ui-dialog-title" id="{{ dialog_id }}">{{ title }}</h2>
+        <p class="ui-dialog-body">{{ body }}</p>
+        <div class="ui-dialog-foot">
+          <button class="ui-btn" type="button" x-ref="dismiss" autofocus
+                  @click="$refs.dialog.close()">取消</button>
+          {% if action %}
+            <form method="{{ method }}" action="{{ action }}"
+                  {% if swap %}hx-post="{{ action }}" hx-target="#main"
+                  hx-swap="innerHTML show:none"{% endif %}>
+              {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
+              {% for hidden_name, hidden_value in (hidden or {}).items() %}
+              <input type="hidden" name="{{ hidden_name }}" value="{{ hidden_value }}">
+              {% endfor %}
+              <button class="ui-btn" data-variant="{{ confirm_variant }}" type="submit">{{ confirm_label }}</button>
+            </form>
+          {% elif form %}
+            <button class="ui-btn" data-variant="{{ confirm_variant }}" type="submit" form="{{ form }}"
+                    {% if field %}name="{{ field }}" value="{{ value }}"{% endif %}
+                    {% if formaction %}formaction="{{ formaction }}"{% endif %}>{{ confirm_label }}</button>
+          {% else %}
+            <button class="ui-btn" data-variant="{{ variant }}" type="button" @click="$refs.dialog.close()">{{ confirm_label }}</button>
+          {% endif %}
         </div>
       </div>
-    </template>
+    </dialog>
   </div>
 {%- endmacro %}
 

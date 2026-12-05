@@ -100,7 +100,12 @@ class _GatedControls(HTMLParser):
         pairs = dict(attrs)  # type: ignore[arg-type]
         if tag not in _VOID:
             self._depth += 1
-            if pairs.get("role") == "dialog":
+            # R106: the confirmation dialog is a native `<dialog>`, which carries
+            # `role="dialog"` implicitly. Checking the tag as well as the
+            # attribute keeps the parser independent of how the dialog is
+            # expressed -- the point is the deliberate second step, not the
+            # spelling of it.
+            if tag == "dialog" or pairs.get("role") == "dialog":
                 self._dialogs.append(self._depth)
 
         target = None

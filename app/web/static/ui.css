@@ -484,7 +484,7 @@ canvas {
 
 .ui-nav-icon { flex: 0 0 auto; width: 18px; text-align: center; font-size: 15px; }
 
-.ui-main { min-width: 0; display: flex; flex-direction: column; }
+.ui-main { min-width: 0; display: flex; flex-direction: column; min-height: 100dvh; container-type: inline-size; container-name: main; }
 
 /* Nav links reused outside the dark chrome (the mobile drawer) need the page
    ink, not the chrome ink, or they are grey-on-white. */
@@ -1056,7 +1056,7 @@ canvas {
 /* Phone: the table collapses to stacked cards. Each cell carries its column
    name in `data-label` so the header row can be dropped without the values
    becoming anonymous. */
-@media (max-width: 640px) {
+@container main (max-width: 40rem) {
   .ui-table thead { display: none; }
   .ui-table, .ui-table tbody, .ui-table tr, .ui-table td { display: block; width: 100%; }
   .ui-table tbody tr {
@@ -1169,17 +1169,30 @@ canvas {
 
 .ui-scrim { position: fixed; inset: 0; z-index: var(--z-drawer); background: var(--t-scrim); }
 
+/* R106: the drawer and the confirm dialog are native `<dialog>` elements. The
+   top layer, the focus trap, Escape and `::backdrop` come from the browser, so
+   this section is positioning and paint only. `[open]` is what keeps a closed
+   dialog out of the layout: the UA's `display: none` loses to a bare class
+   rule. */
+.ui-drawer::backdrop,
+.ui-dialog::backdrop { background: var(--t-scrim); }
+
 .ui-drawer {
   position: fixed;
   inset: 0 0 0 auto;
+  margin: 0;
   z-index: var(--z-drawer);
   width: min(480px, 100%);
+  max-width: none;
+  max-height: none;
   display: flex;
   flex-direction: column;
   background: var(--t-surface);
+  border: 0;
   border-left: 1px solid var(--t-line);
   box-shadow: var(--shadow-lg);
 }
+.ui-drawer[open] { display: flex; }
 .ui-drawer[data-side="left"] { inset: 0 auto 0 0; border-left: 0; border-right: 1px solid var(--t-line); width: min(320px, 88%); }
 .ui-drawer[data-side="bottom"] {
   inset: auto 0 0 0;
@@ -1202,7 +1215,13 @@ canvas {
   display: grid;
   place-items: center;
   padding: var(--s-4);
+  margin: 0;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  background: transparent;
 }
+.ui-dialog[open] { display: grid; }
 .ui-dialog-panel {
   position: relative;
   width: min(440px, 100%);
@@ -1306,7 +1325,7 @@ canvas {
 .ui-kv-note { margin-left: var(--s-2); color: var(--t-ink-muted); font-size: var(--font-small); }
 .ui-kv-note[data-tone="waiting"] { color: var(--tone-waiting-fg); font-weight: 600; }
 
-@media (max-width: 640px) {
+@container main (max-width: 40rem) {
   .ui-kv-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 
@@ -1612,6 +1631,45 @@ canvas {
   overflow-x: auto;
 }
 
+/* --------------------------------------------------------------------------
+   16b. Platform details (R106)
+
+   Each rule here replaces something the interface used to manage by hand, or
+   never did: no script, no attribute, no extra class.
+   -------------------------------------------------------------------------- */
+
+/* Headings balance their lines; prose avoids a single trailing word. */
+.ui-title { text-wrap: balance; }
+.ui-subtitle, .ui-hint, .ui-dialog-body, .ui-empty-hint { text-wrap: pretty; }
+
+/* A scroll container that gains a scrollbar must not shift its own content. */
+.ui-table-wrap, .ui-drawer-body { scrollbar-gutter: stable; }
+
+/* Rows far outside the viewport skip layout and paint. The intrinsic size is
+   what the scrollbar uses while they are skipped. */
+.ui-log-row, .ui-record { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+
+/* The mobile bar clears the home indicator on a phone that has one. */
+.ui-tabbar {
+  height: calc(var(--tabbar-height) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* A field showing two digits should be as wide as its content, not an estimate
+   in `ch`. */
+.ui-input[data-width="narrow"] { field-sizing: content; }
+
+/* Validation the browser already knows about, shown while it is still the
+   browser's to answer rather than after a round trip. */
+.ui-input:user-invalid, .ui-select:user-invalid, .ui-textarea:user-invalid {
+  border-color: var(--tone-danger-fg);
+}
+
+/* A selected row is a state of the row, not a class a script has to remember. */
+.ui-table tbody tr:has(> td > .ui-checkbox:checked) { background: var(--t-surface-sunken); }
+
+.ui-root ::selection { background: var(--t-accent-ring); }
+.ui-input, .ui-textarea { caret-color: var(--t-accent); }
 /* --------------------------------------------------------------------------
    17. Demo page only
    -------------------------------------------------------------------------- */

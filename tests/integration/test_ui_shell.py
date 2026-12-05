@@ -340,10 +340,11 @@ def test_gallery_overlays_are_dismissable_by_keyboard(tmp_path: Path) -> None:
     finally:
         client.__exit__(None, None, None)
 
-    # `x-trap` is not vendored, so Escape and an explicit close button are the
-    # whole story. An overlay a keyboard user cannot leave is worse than none.
-    assert body.count("@keydown.escape.window") >= 2
-    assert 'aria-modal="true"' in body
+    # R106: a native modal closes on Escape by itself, and the explicit close
+    # button stays for pointer users. An overlay a keyboard user cannot leave is
+    # worse than none.
+    assert body.count("<dialog") >= 2
+    assert body.count("showModal()") >= 2
     assert 'aria-label="关闭"' in body
 
 
@@ -368,9 +369,8 @@ def test_overlays_move_focus_on_open_and_return_it_on_close(
         client.__exit__(None, None, None)
 
     assert "$nextTick(() => $el.focus())" not in body
-    # One watcher per overlay: the drawer and the confirm dialog.
-    assert body.count("$watch('open'") >= 2
-    assert body.count("trigger.focus()") >= 2
+    # One handler per overlay: the drawer and the confirm dialog.
+    assert body.count('@close="trigger && trigger.focus()"') >= 2
 
 
 def test_a_confirmation_opens_on_cancel_not_on_the_destructive_button(
@@ -388,7 +388,7 @@ def test_a_confirmation_opens_on_cancel_not_on_the_destructive_button(
         client.__exit__(None, None, None)
 
     assert 'x-ref="dismiss"' in body
-    assert "$refs.dismiss" in body
+    assert 'x-ref="dismiss" autofocus' in body
 
 
 def test_no_link_carries_a_state_only_a_button_can_have(tmp_path: Path) -> None:
@@ -549,40 +549,32 @@ def test_the_skeleton_attribute_is_known_to_the_css_and_the_script(
     assert 'addEventListener("error"' in script
 
 
-def test_a_swap_settles_the_overlays_it_orphaned_and_rendered() -> None:
-    """Two defects one swap apart, neither reachable from rendered HTML.
+def test_the_shell_uses_native_dialogs_and_does_not_sweep_teleports() -> None:
+    """R106 replaced the teleport machinery with `<dialog>`.
 
-    An open `ui.confirm` dialog used to stay on screen after the action it
-    confirmed. Alpine puts a teleport's target back only when it sees the
-    *source* removed as a node carrying its own marker, and a swap replaces
-    `#main`'s children -- page containers such as `<div class="ui-container">`
-    or a batch form, not Alpine roots -- so nothing in the removed subtree is
-    ever destroyed and the clone, still in `<body>`, is never put back.
+    The old sweep existed for one reason: Alpine's teleport put the dialog
+    outside `#main`, so a swap could neither re-arm it (HTMX never processed
+    that subtree) nor remove it (Alpine only destroys nodes it marked itself).
+    A native dialog lives inside the swapped markup, so both problems disappear
+    with the mechanism -- and with it the `_x_teleportBack` probe, which would
+    now silently match nothing.
 
-    A dialog the swap *rendered* had the opposite problem: the clone reaches
-    `<body>` from Alpine, after HTMX has finished processing the response, so
-    its confirm button submitted natively -- the page reloaded and R20's
-    in-place update was silently off from the second gated action on.
-
-    `ui.js` answers both in one pass on `htmx:afterSettle`. This test can only
-    read the file, so what it checks is what a mistake here would cost: that
-    each half is armed on the swap event, that HTMX is handed the survivors, and
-    that the removal branch is gated on a source that is *gone* -- an
-    unconditional sweep would turn an Alpine upgrade that renames the field into
-    a deployment whose every confirmation dialog vanishes.
+    This test reads the file, so what it checks is that the sweep is gone and
+    the markup that replaced it is what the browser can open.
     """
-    script = (
-        Path(__file__).resolve().parents[2] / "app" / "web" / "static" / "ui.js"
-    ).read_text(encoding="utf-8")
+    static = Path(__file__).resolve().parents[2] / "app" / "web" / "static"
+    script = (static / "ui.js").read_text(encoding="utf-8")
+    macros = (Path(__file__).resolve().parents[2] / "app" / "web" / "templates" / "components" / "ui.html").read_text(encoding="utf-8")
 
-    assert 'addEventListener("htmx:afterSettle", settleOverlays)' in script
-    # Re-armed, not re-bound by hand: HTMX's own process is idempotent.
-    assert "htmx.process(overlay)" in script
-    # The orphan test, and the only thing that authorises removing an overlay.
-    assert "_x_teleportBack" in script
-    assert "source && !source.isConnected" in script
-    # Removing the node is not enough -- these are the document-level listeners.
-    assert "Alpine.destroyTree" in script
+    assert "settleOverlays" not in script
+    assert "_x_teleportBack" not in script
+    assert "x-teleport" not in macros
+    assert macros.count("<dialog class=") == 2, "drawer and confirm"
+    assert "showModal()" in macros
+    # Focus has to come back to the trigger; the browser closes the dialog, not us.
+    assert macros.count("@close=\"trigger && trigger.focus()\"") == 2
+    # The safe choice is the one under the first Enter.
+    assert "x-ref=\"dismiss\" autofocus" in macros
 
 
 def test_controls_are_border_box_and_cannot_exceed_their_parent() -> None:
