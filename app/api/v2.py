@@ -173,7 +173,7 @@ async def enqueue_download(request: Request, candidate_id: int):
         raise ApiError('PROVIDER_UNKNOWN', '请指定支持的下载来源', details={'allowed': list(actions.SOURCE_ENQUEUE)})
     try:
         result = await enqueue_work(deps.database(request), deps.download_service(request), candidate_id, provider,
-                                    payload, available=configured_sources(request))
+                                    payload, available=await configured_sources(request))
     except Exception as exc:
         raise actions._translate(exc) from exc
     actions._publish(request, EVENT_DOWNLOAD, job_id=result['job_id'])

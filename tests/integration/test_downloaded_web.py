@@ -33,7 +33,7 @@ from app.downloads.models import (
     DOWNLOAD_STATE_PENDING,
     PROVIDER_CONVERSION,
     PROVIDER_EXHENTAI,
-    PROVIDER_TELEGRAM,
+    PROVIDER_TELEGRAPH,
 )
 from app.api.status import provider_label
 from app.main import create_app
@@ -109,7 +109,7 @@ class Library:
         self,
         *,
         title: str,
-        provider: str = PROVIDER_TELEGRAM,
+        provider: str = PROVIDER_EXHENTAI,
         pack_state: str | None = None,
         packaged: bool = False,
         pack_error: str | None = None,
@@ -489,7 +489,7 @@ def test_the_card_shows_every_chinese_tag_and_the_work_facts(
         assert f'data-tag="{tag}"' in listing, tag
     # 「这是哪来的、多大」 without opening the work.
     assert "ui-card-facts" in grid
-    assert provider_label(PROVIDER_TELEGRAM) in grid
+    assert provider_label(PROVIDER_EXHENTAI) in grid
     assert "12 页" in grid
     # The upstream strings stay searchable, not printed under a Chinese card.
     assert "big breasts" not in grid
@@ -1140,15 +1140,15 @@ def test_the_search_matches_the_provider_as_well_as_the_metadata(
     """
     settings = make_settings(tmp_path)
     library = Library(settings)
-    rare = library.add(title="Rare Book", provider=PROVIDER_EXHENTAI)
+    rare = library.add(title="Rare Book", provider=PROVIDER_TELEGRAPH)
     library.add(title="Common Book")
     client = logged_in(settings)
     try:
         by_label = client.get(
             "/downloaded",
-            params={"search": provider_label(PROVIDER_EXHENTAI)},
+            params={"search": provider_label(PROVIDER_TELEGRAPH)},
         )
-        by_code = client.get("/downloaded", params={"search": "exhentai"})
+        by_code = client.get("/downloaded", params={"search": "telegraph"})
         by_title = client.get("/downloaded", params={"search": "Rare Book"})
     finally:
         client.__exit__(None, None, None)

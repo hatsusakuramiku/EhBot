@@ -11,7 +11,6 @@ import time
 from uuid import uuid4
 
 from app.connections.models import ProviderConnectionError, refusal_detail
-from app.connections.telegram import TelegramBotApi
 from app.connections.telegram_files import document_id
 from app.db.database import Database, title_subquery
 from app.downloads.models import (
@@ -32,9 +31,9 @@ from app.downloads.models import (
     PROVIDER_CONVERSION,
     PROVIDER_EH_TORRENT,
     PROVIDER_EXHENTAI,
-    PROVIDER_TELEGRAM,
     PROVIDER_TELEGRAM_USER,
     PROVIDER_TELEGRAPH,
+    RETIRED_PROVIDERS,
     SUPPORTED_PROVIDERS,
     TERMINAL_DOWNLOAD_STATES,
     DownloadEnqueueResult,
@@ -55,7 +54,6 @@ class DownloadService:
         self,
         database: Database,
         work_path: Path,
-        telegram_client_factory=None,
         telegram_user_client=None,
         exhentai_download=None,
         telegraph_download=None,
@@ -70,7 +68,6 @@ class DownloadService:
         exhentai_preflight=None,
         telegraph_preflight=None,
         telegram_user_source=None,
-        telegram_bot_source=None,
         exhentai_source=None,
         manual_enqueue=None,
         reclaim_pack=None,
@@ -79,11 +76,8 @@ class DownloadService:
         self._database = database
         self._queue_control = QueueControl(database, switch_preflight=self._preflight_switch)
         self._work_path = work_path
-        self._telegram_client_factory = telegram_client_factory
-        # Resolved per delivery, like the bot token: the operator can log the
-        # user account in, or Telegram can revoke the session, between one job
-        # and the next. Returns None when no account is configured, which is the
-        # normal state for a deployment that only ever fetches small files.
+        # Resolved per delivery: the operator can log the user account in, or
+        # Telegram can revoke the session, between one job and the next.
         self._telegram_user_client = telegram_user_client
         self._exhentai_download = exhentai_download
         self._telegraph_download = telegraph_download
@@ -96,7 +90,6 @@ class DownloadService:
         self._cleanup_removals = cleanup_removals
         self._account_scope = account_scope
         self._telegram_user_source = telegram_user_source
-        self._telegram_bot_source = telegram_bot_source
         self._exhentai_source = exhentai_source
         self._manual_enqueue = manual_enqueue
         self._reclaim_pack = reclaim_pack
@@ -121,39 +114,6 @@ class DownloadService:
             return self._work_path
         resolved = await self._work_path_provider()
         return resolved or self._work_path
-
-    async def enqueue_telegram_download(
-        self,
-        candidate_id: int,
-        attachment: dict,
-        *,
-        redownload: bool = False,
-        automatic_match=None,
-    ) -> DownloadEnqueueResult:
-        key, details = await self._prepare_telegram_download(candidate_id, attachment)
-        return await self._enqueue(candidate_id, PROVIDER_TELEGRAM, key, details,
-                                   redownload=redownload, automatic_match=automatic_match)
-
-    async def _prepare_telegram_download(self, candidate_id, attachment):
-        file_id = str(attachment.get("file_id") or "")
-        if not file_id:
-            raise DownloadError(
-                "ATTACHMENT_INVALID",
-                "Candidate attachment is missing a Telegram file id",
-            )
-        idempotency_key = (
-            f"telegram:{candidate_id}:"
-            f"{attachment.get('file_unique_id') or file_id}"
-        )
-        details = {
-            "file_id": file_id,
-            "file_name": attachment.get("file_name"),
-            "file_unique_id": attachment.get("file_unique_id"),
-            **self._source_binding(attachment),
-        }
-        if self._account_scope is not None:
-            await run_sync(self._validate_telegram_source_sync, candidate_id, details, "TG_BOT")
-        return idempotency_key, json.dumps(details, separators=(",", ":"))
 
     async def enqueue_telegram_user_download(
         self,
@@ -213,9 +173,7 @@ class DownloadService:
 
     async def prepare_work_download(self, candidate_id, provider, attachment=None):
         """Resolve source/network inputs before a versioned approval transaction."""
-        if provider == PROVIDER_TELEGRAM:
-            key, details = await self._prepare_telegram_download(candidate_id, attachment or {})
-        elif provider == PROVIDER_TELEGRAM_USER:
+        if provider == PROVIDER_TELEGRAM_USER:
             key, details = await self._prepare_telegram_user_download(candidate_id, attachment or {})
         else:
             prefixes = {PROVIDER_EH_TORRENT: 'torrent', PROVIDER_TELEGRAPH: 'telegraph', PROVIDER_EXHENTAI: 'exhentai'}
@@ -255,9 +213,9 @@ class DownloadService:
                 raise DownloadError("ACCOUNT_KIND_INVALID", "所选来源账号不支持该下载方式")
             attachments = json.loads(row[3])
             if not any(item.get("type") == "archive" and item.get("file_unique_id") == details.get("file_unique_id")
-                       and (kind != "TG_BOT" or item.get("file_id") == details.get("file_id")) for item in attachments):
+                       for item in attachments):
                 raise DownloadError("ATTACHMENT_INVALID", "所选附件与保存的来源不匹配")
-            if kind != "TG_BOT" and (row[4], row[5]) != (details.get("chat_id"), details.get("message_id")):
+            if (row[4], row[5]) != (details.get("chat_id"), details.get("message_id")):
                 raise DownloadError("ATTACHMENT_INVALID", "所选附件的源消息位置不匹配")
             if details.get("download_observation_id") is not None:
                 identity = document_id(details)
@@ -269,7 +227,7 @@ class DownloadService:
                             "file_id": details.get("download_file_id")}
                 if identity is None or document_id(selected) != identity:
                     raise DownloadError("ATTACHMENT_INVALID", "备用来源与原始附件不是同一文档")
-                self._validate_telegram_source_sync(candidate_id, selected, "TG_BOT" if kind == "TG_BOT" else "TG_USER", connection)
+                self._validate_telegram_source_sync(candidate_id, selected, "TG_USER" if kind else None, connection)
 
     async def enqueue_exhentai_download(
         self, candidate_id: int, *, redownload: bool = False, automatic_match=None
@@ -350,13 +308,21 @@ class DownloadService:
         pack_requested=None,
         connection=None,
     ) -> DownloadEnqueueResult:
+        # A retired provider has no handler any more, so queueing one would park
+        # a row nobody can ever claim. Refusing here is the cheap half of the
+        # guard; the claim query is the expensive half.
+        if provider in RETIRED_PROVIDERS:
+            raise DownloadError(
+                "PROVIDER_RETIRED",
+                "该下载来源已停用，请改用 TG 大文件、预览页、qB 下载或 Eh 原档",
+            )
         owns_connection = connection is None
         with nullcontext(connection) if connection is not None else self._database.connection() as connection:
             if owns_connection:
                 connection.execute("BEGIN IMMEDIATE")
-            if self._account_scope is not None and provider in {PROVIDER_TELEGRAM, PROVIDER_TELEGRAM_USER}:
+            if self._account_scope is not None and provider == PROVIDER_TELEGRAM_USER:
                 self._validate_telegram_source_sync(candidate_id, json.loads(details_json),
-                    "TG_BOT" if provider == PROVIDER_TELEGRAM else None, connection)
+                    None, connection)
             if connection.execute("SELECT 1 FROM candidates WHERE id = ?", (candidate_id,)).fetchone() is None:
                 raise DownloadError("CANDIDATE_NOT_FOUND", "Candidate does not exist")
             if automatic_match is not None:
@@ -772,12 +738,12 @@ class DownloadService:
                     capability="ARCHIVE" if operation["provider"] == PROVIDER_EXHENTAI else "TORRENT")
             except (ExHentaiDownloadError, ProviderConnectionError) as exc:
                 return {"replacement_error": {"code": exc.code, "message": exc.public_message}}
-        is_bot = operation["provider"] == PROVIDER_TELEGRAM
-        resolver = self._telegram_bot_source if is_bot else self._telegram_user_source
+        # The only remaining Telegram route is MTProto; the Bot API route is retired
+        # (R103), so there is no second resolver to choose between.
+        resolver = self._telegram_user_source
         try:
             origin = {**details, "account_id": details.get("origin_account_id")}
-            await run_sync(self._validate_telegram_source_sync, operation["candidate_id"], origin,
-                           "TG_BOT" if is_bot else None)
+            await run_sync(self._validate_telegram_source_sync, operation["candidate_id"], origin, None)
             selected = await resolver(
                 {**details, "account_id": details.get("origin_account_id"),
                  "account_kind": details.get("origin_account_kind")},
@@ -800,15 +766,14 @@ class DownloadService:
             is_eh = operation["provider"] in {PROVIDER_EXHENTAI, PROVIDER_EH_TORRENT}
             if details is not None and not is_eh:
                 try:
-                    self._validate_telegram_source_sync(operation["candidate_id"], details,
-                        "TG_BOT" if operation["provider"] == PROVIDER_TELEGRAM else None, connection)
+                    self._validate_telegram_source_sync(operation["candidate_id"], details, None, connection)
                 except DownloadError:
                     details = None
             if details is not None and connection.execute(
                 "SELECT 1 FROM external_accounts WHERE account_id = ? AND kind = ? AND enabled = 1 "
                 "AND deleted_at IS NULL AND stop_operation_id IS NULL "
                 "AND verified_credential_revision = credential_revision",
-                (details["account_id"], "EH" if is_eh else "TG_BOT" if operation["provider"] == PROVIDER_TELEGRAM else "TG_USER"),
+                (details["account_id"], "EH" if is_eh else "TG_USER"),
             ).fetchone() is None:
                 raise DownloadError("ACCOUNT_UNAVAILABLE", "备用账号在预检期间已改变")
             if details is not None and is_eh and connection.execute(
@@ -1062,7 +1027,7 @@ class DownloadService:
         """Hold the selected account version through requests and final writes."""
         if self._account_scope is None:
             return await self._handle_job_unscoped(job)
-        kinds = {PROVIDER_TELEGRAM: "TG_BOT", PROVIDER_TELEGRAM_USER: "TG_USER",
+        kinds = {PROVIDER_TELEGRAM_USER: "TG_USER",
                  PROVIDER_EXHENTAI: "EH", PROVIDER_EH_TORRENT: "EH"}
         kind = kinds.get(job["provider"])
         if kind is None:
@@ -1077,9 +1042,8 @@ class DownloadService:
                 if not details and job["provider"] == PROVIDER_EH_TORRENT:
                     return await self._handle_job_unscoped(job)
                 scope_params["account_id"] = details.get("account_id")
-            if job["provider"] in {PROVIDER_TELEGRAM, PROVIDER_TELEGRAM_USER}:
-                await run_sync(self._validate_telegram_source_sync, job["candidate_id"], details,
-                               "TG_BOT" if job["provider"] == PROVIDER_TELEGRAM else None)
+            if job["provider"] == PROVIDER_TELEGRAM_USER:
+                await run_sync(self._validate_telegram_source_sync, job["candidate_id"], details, None)
                 if not details.get("account_id"):
                     raise DownloadError("TELEGRAM_SOURCE_ACCOUNT_REQUIRED", "任务没有确定的下载账号，请重新选择来源")
                 scope_params["account_id"] = details["account_id"]
@@ -1138,71 +1102,26 @@ class DownloadService:
             return None
         if job["provider"] == PROVIDER_TELEGRAM_USER:
             return await self._run_telegram_user_job(job)
-        if job["provider"] != PROVIDER_TELEGRAM:
-            await run_sync(
-                self._mark_job_failed_sync,
-                job["job_id"],
-                "PROVIDER_UNSUPPORTED",
-                f"Provider {job['provider']!r} is not yet supported",
-            )
-            return None
-        try:
-            details = json.loads(job["details_json"])
-            file_id = str(details.get("download_file_id", details["file_id"]))
-            file_name = str(details.get("file_name") or f"{file_id}.bin")
-            api = await self._telegram_api()
-            if api is None:
-                await run_sync(
-                    self._mark_job_failed_sync,
-                    job["job_id"],
-                    "TELEGRAM_NOT_CONFIG",
-                    "Telegram Bot is not connected",
-                )
-                return None
-            file_info = await api.get_file(file_id)
-            expected_identity = document_id(details)
-            if expected_identity is not None and document_id({"file_unique_id": file_info.file_unique_id}) != expected_identity:
-                raise ProviderConnectionError("TELEGRAM_FILE_IDENTITY_CHANGED", "Bot 返回的附件身份与保存来源不一致")
-            work_path = await self._effective_work_path()
-            destination = (
-                work_path
-                / "downloads"
-                / f"job-{job['job_id']}-{Path(file_name).name}"
-            )
-            destination = attempt_path(destination)
-            size = await api.download_file(
-                file_info.file_path, destination
-            )
-            await run_sync(
-                self._record_artifact_sync,
-                job["job_id"],
-                destination,
-                size,
-                file_info.file_unique_id,
-            )
-            await run_sync(
-                self._mark_job_completed_sync, job["job_id"]
-            )
-            await self._maybe_auto_pack(job["candidate_id"])
-        except ProviderConnectionError as exc:
-            await run_sync(
-                self._mark_job_failed_sync,
-                job["job_id"],
-                exc.code,
-                exc.public_message,
-            )
-            return refusal_detail(exc)
+        # The Bot API route was removed in R103, so a `TELEGRAM` row can only be
+        # historical -- and those are CANCELLED by migration 042. Anything else
+        # here is a provider this build does not know, which is a failure rather
+        # than a crash.
+        await run_sync(
+            self._mark_job_failed_sync,
+            job["job_id"],
+            "PROVIDER_UNSUPPORTED",
+            f"Provider {job['provider']!r} is not supported",
+        )
         return None
 
     async def _run_telegram_user_job(self, job: dict) -> str | None:
         """Fetch an attachment with the operator's own Telegram account.
 
-        The same shape as the bot branch -- resolve, download, record, complete --
-        differing only in what does the fetching and in the ceiling it is subject
-        to. It is kept as its own method rather than folded into the bot branch
-        because the two share no error vocabulary: a bot failure is about a token
-        and a 20 MB limit, a user failure is about a session and a message that
-        may have been deleted.
+        Resolve, download, record, complete -- differing from the retired Bot
+        branch only in what does the fetching and in the ceiling it is subject
+        to. It stays its own method because the two shared no error vocabulary:
+        a bot failure was about a token and a 20 MB limit, a user failure is
+        about a session and a message that may have been deleted.
         """
         try:
             details = json.loads(job["details_json"])
@@ -1395,14 +1314,6 @@ class DownloadService:
                 extra={"error_code": "DOWNLOAD_AUTO_PACK_FAILED"},
             )
 
-    async def _telegram_api(self) -> TelegramBotApi | None:
-        if self._telegram_client_factory is None:
-            return None
-        token, client = await self._telegram_client_factory()
-        if not token or client is None:
-            return None
-        return TelegramBotApi(token, client)
-
     def _mark_job_completed_sync(self, job_id: int, connection=None) -> None:
         with (self._database.connection() if connection is None else nullcontext(connection)) as connection:
             if not connection.in_transaction:
@@ -1461,9 +1372,8 @@ class DownloadService:
         if self._account_scope is None:
             return
         row = connection.execute("SELECT candidate_id, provider, details_json FROM download_jobs WHERE id = ?", (job_id,)).fetchone()
-        if row is not None and row[1] in {PROVIDER_TELEGRAM, PROVIDER_TELEGRAM_USER}:
-            self._validate_telegram_source_sync(row[0], self._safe_details(row[2]),
-                "TG_BOT" if row[1] == PROVIDER_TELEGRAM else None, connection)
+        if row is not None and row[1] == PROVIDER_TELEGRAM_USER:
+            self._validate_telegram_source_sync(row[0], self._safe_details(row[2]), None, connection)
 
     def _mark_job_failed_sync(
         self, job_id: int, code: str, message: str
@@ -1499,16 +1409,15 @@ class DownloadService:
             # that could block retry, cancellation or account replacement.
             connection.execute("DELETE FROM queue_remote_resources WHERE task_id = ?", (current["task_id"],))
             row = connection.execute("SELECT provider, details_json FROM download_jobs WHERE id = ?", (job_id,)).fetchone()
-            resolver = self._telegram_bot_source if row[0] == PROVIDER_TELEGRAM else self._telegram_user_source
             if (self._exhentai_source is not None and row[0] in {PROVIDER_EXHENTAI, PROVIDER_EH_TORRENT}
                     and self._safe_details(row[1]).get("account_pool") is not None
                     and code in {"EXHENTAI_ARCHIVE_AUTH", "EH_GP_INSUFFICIENT", "EH_TORRENT_AUTH", "ACCOUNT_UNAVAILABLE", "ACCOUNT_NOT_FOUND"}):
                 self._queue_control.request_account_replacement(connection, job_id, current)
                 return
-            if (resolver is not None and self._account_scope is not None
-                    and row[0] in {PROVIDER_TELEGRAM_USER, PROVIDER_TELEGRAM}
-                    and (code.startswith("TELEGRAM_USER_") or code in {"ACCOUNT_UNAVAILABLE", "ACCOUNT_NOT_FOUND"}
-                         or (row[0] == PROVIDER_TELEGRAM and code.startswith("TELEGRAM_") and code not in PERMANENT_DOWNLOAD_ERRORS))):
+            if (self._telegram_user_source is not None and self._account_scope is not None
+                    and row[0] == PROVIDER_TELEGRAM_USER
+                    and (code.startswith("TELEGRAM_USER_")
+                         or code in {"ACCOUNT_UNAVAILABLE", "ACCOUNT_NOT_FOUND"})):
                 self._queue_control.request_account_replacement(connection, job_id, current)
                 return
     def _read_final_state_sync(

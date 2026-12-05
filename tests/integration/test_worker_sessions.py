@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.db.database import Database
-from app.downloads.execution import Execution
+from app.downloads.execution import Execution, run_sync
 from app.downloads.service import DownloadService
 from app.downloads.worker import WorkerSession
 from tests.integration.test_artifact_pipeline import prepare, packer
@@ -102,21 +102,26 @@ async def test_heartbeat_and_reconcile_keep_actual_long_download(tmp_path):
     await session.start()
     entered, release = asyncio.Event(), asyncio.Event()
 
-    class Api:
-        async def get_file(self, file_id):
-            return SimpleNamespace(file_unique_id='stable', file_path='file.zip')
-
-        async def download_file(self, remote, destination):
-            entered.set()
-            await release.wait()
-            write_zip(destination, ('01.jpg',))
-            return destination.stat().st_size
-
     downloads = DownloadService(db, tmp_path / 'work')
-    async def api():
-        return Api()
-    downloads._telegram_api = api
-    await downloads.enqueue_telegram_download(work_id, {'file_id': 'a', 'file_name': 'file.zip'}, redownload=True)
+
+    async def handle(job):
+        """A long transfer, at the provider boundary rather than a fake bot.
+
+        R103 removed the Bot API client this used to stub; the heartbeat contract
+        is about the lease on a running execution, so the stub only has to hold
+        the delivery open and then register a real artifact.
+        """
+        entered.set()
+        await release.wait()
+        destination = tmp_path / 'work' / 'downloads' / f"job-{job['job_id']}.zip"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        write_zip(destination, ('01.jpg',))
+        await run_sync(downloads._record_artifact_sync, job['job_id'], destination,
+                       destination.stat().st_size, 'stable')
+        await run_sync(downloads._mark_job_completed_sync, job['job_id'])
+
+    downloads._handle_job_unscoped = handle
+    await downloads.enqueue_exhentai_download(work_id, redownload=True)
     worker = asyncio.create_task(downloads._process_one())
     try:
         await asyncio.wait_for(entered.wait(), 3)

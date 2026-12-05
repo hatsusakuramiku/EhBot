@@ -52,6 +52,14 @@ SETTING_AUTO_APPROVAL_INTERVAL_MINUTES = "auto_approval_interval_minutes"
 SETTING_LOG_LEVEL = "log_level"
 SETTING_DOWNLOAD_SOURCE_PRIORITY = "download_source_priority"
 
+#: Whether the automatic router may fall back to Archive Download when every
+#: other source declined for this work (R103). Off by default and deliberately
+#: separate from the ordering: 「排在第四」 and 「允许在第四位自动花 GP」 are two
+#: different statements, and folding them into one made the position mean the
+#: permission.
+SETTING_EXHENTAI_AUTO_FALLBACK = "exhentai_auto_fallback"
+DEFAULT_EXHENTAI_AUTO_FALLBACK = False
+
 #: Mobile login token lifetimes, editable on 设置 › 系统. The API key is
 #: deliberately not here: it never expires by design.
 SETTING_MOBILE_ACCESS_TTL_SECONDS = "mobile_access_ttl_seconds"
@@ -125,8 +133,9 @@ DEFAULT_LOG_LEVEL = "INFO"
 
 #: The order the router tries download sources in. Stored as the codes joined
 #: by commas, because it is one decision -- 「谁先谁后」 -- and a table for four
-#: values would make the page read as four unrelated switches. EXHENTAI is not
-#: offered: it spends GP and stays a per-work decision.
+#: values would make the page read as four unrelated switches. Since R103
+#: `EXHENTAI` is in the vocabulary; whether it may be *used* automatically is
+#: `exhentai_auto_fallback`, which defaults to off.
 DEFAULT_DOWNLOAD_SOURCE_PRIORITY: tuple[str, ...] = AUTO_DOWNLOAD_PROVIDERS
 
 #: An IANA zone name: `UTC`, or `Area/Location` with at most one further level
@@ -265,6 +274,16 @@ class SystemSettingsService:
             "mobile_access_ttl_seconds": mobile_access_ttl_seconds,
             "mobile_refresh_ttl_seconds": mobile_refresh_ttl_seconds,
             "download_source_priority": list(download_source_priority),
+            # Whether the router may spend GP on its own. Read here rather than
+            # from the order so a source's position cannot imply permission.
+            "exhentai_auto_fallback": _read_bool(
+                stored,
+                SETTING_EXHENTAI_AUTO_FALLBACK,
+                DEFAULT_EXHENTAI_AUTO_FALLBACK,
+            ),
+            "exhentai_auto_fallback_overridden": bool(
+                stored.get(SETTING_EXHENTAI_AUTO_FALLBACK, "").strip()
+            ),
             # Whether the operator has moved this off the default. A row holding
             # an empty string is not an override -- that is how a cleared field is
             # stored, and `_read_int` reads it back as the default.
@@ -316,6 +335,10 @@ class SystemSettingsService:
         return tuple(
             (await self.snapshot())["download_source_priority"]
         )
+
+    async def exhentai_auto_fallback(self) -> bool:
+        """Whether the automatic router may spend GP on Archive Download."""
+        return bool((await self.snapshot())["exhentai_auto_fallback"])
 
     async def mobile_access_ttl_seconds(self) -> int:
         return int((await self.snapshot())["mobile_access_ttl_seconds"])
@@ -500,6 +523,10 @@ class SystemSettingsService:
                 _validate_priority(
                     values[SETTING_DOWNLOAD_SOURCE_PRIORITY]
                 )
+            )
+        if SETTING_EXHENTAI_AUTO_FALLBACK in values:
+            cleaned[SETTING_EXHENTAI_AUTO_FALLBACK] = (
+                "1" if _truthy(values[SETTING_EXHENTAI_AUTO_FALLBACK]) else "0"
             )
         if SETTING_MOBILE_ACCESS_TTL_SECONDS in values:
             cleaned[SETTING_MOBILE_ACCESS_TTL_SECONDS] = (

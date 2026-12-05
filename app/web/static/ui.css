@@ -1398,6 +1398,22 @@ canvas {
    something, and the list is what they scroll to check afterwards. */
 .ui-settings-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-6); align-items: start; margin-top: var(--s-5); }
 .ui-settings-col { display: grid; gap: var(--s-5); min-width: 0; }
+
+/* Auto-download priority (R103): an ordered list moved by two submit buttons, so
+   the control works without JavaScript. Rows are ruled rather than boxed -- the
+   rank number is what carries the ordering, not another border. */
+.ui-priority-list { margin: 0; padding: 0; list-style: none; border-block-start: 1px solid var(--t-line); }
+.ui-priority-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-2);
+  padding-block: var(--s-2);
+  border-block-end: 1px solid var(--t-line);
+}
+.ui-priority-rank { color: var(--t-ink-muted); font-size: var(--font-small); font-variant-numeric: tabular-nums; }
+.ui-priority-label { min-width: 0; overflow-wrap: anywhere; }
+.ui-priority-actions { display: inline-flex; gap: var(--s-1); }
 /* AI mode is on: the template/rule side of the paths tab still renders (an
    operator may be preparing the fallback) but is visibly not the live setting.
    Dimmed rather than disabled -- a control that silently swallows an edit is

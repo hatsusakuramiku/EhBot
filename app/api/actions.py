@@ -29,7 +29,6 @@ from app.downloads.models import (
     MIN_JOB_PRIORITY,
     PROVIDER_EH_TORRENT,
     PROVIDER_EXHENTAI,
-    PROVIDER_TELEGRAM,
     PROVIDER_TELEGRAM_USER,
     PROVIDER_TELEGRAPH,
 )
@@ -81,7 +80,6 @@ BATCH_JOB_ACTIONS: frozenset[str] = frozenset(JOB_ACTIONS) | {
 #: sources exist; `PROVIDER_CONVERSION` is absent because packaging is not a
 #: source an operator picks.
 SOURCE_ENQUEUE: dict[str, str] = {
-    PROVIDER_TELEGRAM: "enqueue_telegram_download",
     PROVIDER_TELEGRAM_USER: "enqueue_telegram_user_download",
     PROVIDER_EXHENTAI: "enqueue_exhentai_download",
     PROVIDER_TELEGRAPH: "enqueue_telegraph_download",
@@ -704,7 +702,7 @@ async def pull_work_source(
     payload = await _body(request) if await request.body() else {}
     try:
         result = await enqueue_work(deps.database(request), deps.download_service(request), candidate_id,
-                                    target, payload, available=configured_sources(request))
+                                    target, payload, available=await configured_sources(request))
     except (WorkCommandError, DownloadError) as exc:
         raise _translate(exc) from exc
     _publish(request, EVENT_DOWNLOAD, job_id=result['job_id'])

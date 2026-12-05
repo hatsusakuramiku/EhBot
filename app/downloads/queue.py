@@ -13,7 +13,12 @@ from contextlib import nullcontext
 from uuid import uuid4
 
 from app.db.database import Database
-from app.downloads.models import MAX_JOB_PRIORITY, MIN_JOB_PRIORITY, PERMANENT_DOWNLOAD_ERRORS
+from app.downloads.models import (
+    MAX_JOB_PRIORITY,
+    MIN_JOB_PRIORITY,
+    PERMANENT_DOWNLOAD_ERRORS,
+    RETIRED_PROVIDERS,
+)
 
 
 class DownloadError(ValueError):
@@ -396,14 +401,23 @@ class QueueControl:
                     "SELECT 1 FROM candidate_approvals WHERE candidate_id = ?", (candidate_id,),
                 ).fetchone() is None:
                     raise DownloadError("CANDIDATE_NOT_DOWNLOADABLE", "没有有效审批事实，不能重试下载")
+                # A retired provider has no handler, so a retry would only move
+                # the row back to PENDING and fail again (R103). The historical
+                # job stays CANCELLED with its own reason; the operator picks
+                # another source from the work page.
+                if provider in RETIRED_PROVIDERS:
+                    raise DownloadError(
+                        "JOB_PROVIDER_RETIRED",
+                        "该任务的下载来源已停用，请在作品页改用其他来源",
+                    )
                 target = "CONVERSION_PENDING" if provider == "CONVERSION" else "PENDING"
-                if provider in {"TELEGRAM", "TELEGRAM_USER"}:
+                if provider == "TELEGRAM_USER":
                     details = json.loads(details_json or "{}")
                     details = {key: value for key, value in details.items()
                                if key not in {"account_pool", "attempted_accounts"}}
-                    # MTProto cannot borrow a Bot token. A Bot-origin user
-                    # download retains its verified user's own coordinates.
-                    if provider == "TELEGRAM" or details.get("origin_account_kind") == "TG_USER":
+                    # A Bot-origin user download retains its verified user's own
+                    # coordinates; MTProto cannot borrow a Bot token.
+                    if details.get("origin_account_kind") == "TG_USER":
                         details = {key: value for key, value in details.items() if not key.startswith("download_")}
                         if details.get("origin_account_id"):
                             details["account_id"] = details["origin_account_id"]
@@ -480,7 +494,7 @@ class QueueControl:
                 "SELECT account_id FROM external_accounts WHERE kind = ? AND enabled = 1 "
                 "AND deleted_at IS NULL AND stop_operation_id IS NULL "
                 "AND verified_credential_revision = credential_revision ORDER BY created_at, account_id",
-                ("EH" if provider in {"EXHENTAI", "EH_TORRENT"} else "TG_BOT" if provider == "TELEGRAM" else "TG_USER",))]
+                ("EH" if provider in {"EXHENTAI", "EH_TORRENT"} else "TG_USER",))]
         attempted = list(dict.fromkeys([*details.get("attempted_accounts", []), details.get("account_id")]))
         operation_id = QueueControl._operation(connection, job_id, "replace-account", current,
             {"account_pool": pool, "attempted_accounts": attempted, "stop_requested": stop_requested})

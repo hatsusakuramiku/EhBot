@@ -21,7 +21,8 @@ from app.settings.service import SystemSettingsError, DEFAULT_AI_ENABLED, _read_
 
 
 SYSTEM_FIELDS = ('source_concurrency', 'poll_interval_ms', 'timezone', 'auto_approval_interval_minutes',
-                 'mobile_access_ttl_seconds', 'mobile_refresh_ttl_seconds', 'log_level', 'download_source_priority')
+                 'mobile_access_ttl_seconds', 'mobile_refresh_ttl_seconds', 'log_level', 'download_source_priority',
+                 'exhentai_auto_fallback')
 ACTION_SCOPES = {'system': 'system', 'parse': 'parse', 'parse-reset': 'parse', 'admission': 'admission',
                  'limits': 'archive-limits', 'auto-pack': 'auto-pack', 'template': 'template', 'paths': 'directories',
                  'torrent': 'torrent', 'ai-master': 'ai-master', 'path-ai': 'path-ai', 'path-ai-prompt': 'path-ai',

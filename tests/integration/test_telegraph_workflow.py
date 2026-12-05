@@ -339,9 +339,16 @@ def test_an_oversized_attachment_routes_to_the_preview_page(
     assert [job.provider for job in jobs] == [PROVIDER_TELEGRAPH]
 
 
-def test_a_small_attachment_still_wins_over_the_preview_page(
+def test_an_attachment_alone_no_longer_routes_to_telegram(
     tmp_path: Path,
 ) -> None:
+    """R103: size stopped being the question.
+
+    This used to assert that a 4 KB attachment beat the preview page, because the
+    Bot could fetch anything under 20 MB. With the Bot download route retired, a
+    deployment with no logged-in user account has no Telegram route at all -- the
+    same candidate now falls through to the preview page whatever its size.
+    """
     settings = make_settings(tmp_path)
     database = Database(settings.data_path / "ehbot.db")
     candidate_id = asyncio.run(
@@ -367,7 +374,7 @@ def test_a_small_attachment_still_wins_over_the_preview_page(
             candidate_id
         )
     )
-    assert [job.provider for job in jobs] == ["TELEGRAM"]
+    assert [job.provider for job in jobs] == [PROVIDER_TELEGRAPH]
 
 
 def test_the_manual_preview_button_stops_the_old_source_before_switching(tmp_path: Path) -> None:
@@ -376,6 +383,25 @@ def test_the_manual_preview_button_stops_the_old_source_before_switching(tmp_pat
     candidate_id = asyncio.run(
         seed_preview_candidate(database, attachment_bytes=4096)
     )
+    # The old source is seeded directly: R103 removed the Bot route that used to
+    # be produced by approving this candidate, and what this test is about is the
+    # switch -- the previous task has to be stopped and confirmed before the new
+    # one is queued.
+    with database.connection() as connection:
+        connection.execute(
+            "UPDATE candidates SET status = 'PROCESSING' WHERE id = ?",
+            (candidate_id,),
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO candidate_approvals(candidate_id, evidence) "
+            "VALUES(?, 'fixture:approved')",
+            (candidate_id,),
+        )
+        connection.execute(
+            "INSERT INTO download_jobs(candidate_id, idempotency_key, provider, "
+            "state, details_json) VALUES(?, 'exhentai:1', 'EXHENTAI', 'DOWNLOADING', '{}')",
+            (candidate_id,),
+        )
 
     app = create_app(
         settings,
@@ -391,20 +417,17 @@ def test_the_manual_preview_button_stops_the_old_source_before_switching(tmp_pat
         # R6 names the source buttons from the provider vocabulary rather than
         # from page copy, so the button reads what every other surface calls it.
         assert "预览页图源" in detail.text
-        client.post(
-            f"/candidates/{candidate_id}/approve", data={**observed_review(client, candidate_id), "csrf_token": csrf}
-        )
         response = client.post(
             f"/candidates/{candidate_id}/telegraph",
             data={**observed_review(client, candidate_id), "csrf_token": csrf},
         )
         assert response.status_code == 303
         with database.connection() as connection:
-            assert connection.execute("SELECT provider, state FROM download_jobs").fetchall() == [("TELEGRAM", "STOPPING")]
+            assert connection.execute("SELECT provider, state FROM download_jobs").fetchall() == [("EXHENTAI", "STOPPING")]
         client.portal.call(app.state.download_service.process_operations)
         with database.connection() as connection:
             assert connection.execute("SELECT provider, state FROM download_jobs ORDER BY id").fetchall() == [
-                ("TELEGRAM", "CANCELLED"), ("TELEGRAPH", "PENDING")]
+                ("EXHENTAI", "CANCELLED"), ("TELEGRAPH", "PENDING")]
         # Repeating the selected source reuses its active task.
         repeated = client.post(
             f"/candidates/{candidate_id}/telegraph",
@@ -417,7 +440,7 @@ def test_the_manual_preview_button_stops_the_old_source_before_switching(tmp_pat
             candidate_id
         )
     )
-    assert sorted(job.provider for job in jobs) == ["TELEGRAM", "TELEGRAPH"]
+    assert sorted(job.provider for job in jobs) == ["EXHENTAI", "TELEGRAPH"]
     assert sum(job.state in {"PENDING", "DOWNLOADING", "STOPPING"} for job in jobs) == 1
 
 

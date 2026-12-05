@@ -20,7 +20,12 @@ from uuid import uuid4
 
 from app.candidates.entries import IngestError, claim_manual_gallery, fail_claim, renew_claim
 from app.candidates.links import find_gallery_ref, find_preview_gallery_ref
-from app.downloads.models import PROVIDER_EH_TORRENT, PROVIDER_TELEGRAPH, PROVIDER_TELEGRAM, PROVIDER_TELEGRAM_USER
+from app.downloads.models import (
+    PROVIDER_EH_TORRENT,
+    PROVIDER_EXHENTAI,
+    PROVIDER_TELEGRAM_USER,
+    PROVIDER_TELEGRAPH,
+)
 from app.downloads.service import DownloadError
 from app.downloads.execution import run_sync
 from app.review.service import ReviewError
@@ -192,16 +197,16 @@ async def enqueue_manual_candidate(
         await run_sync(_defer_manual_download, database, candidate_id, "MANUAL_SOURCE_UNAVAILABLE")
         return
     try:
-        if provider == PROVIDER_TELEGRAM:
-            await download_service.enqueue_telegram_download(candidate_id, routed.attachment or {})
-        elif provider == PROVIDER_TELEGRAM_USER:
+        if provider == PROVIDER_TELEGRAM_USER:
             await download_service.enqueue_telegram_user_download(candidate_id, routed.attachment or {})
         elif provider == PROVIDER_EH_TORRENT:
             await download_service.enqueue_torrent_download(candidate_id)
         elif provider == PROVIDER_TELEGRAPH:
             await download_service.enqueue_telegraph_download(candidate_id)
-        else:
+        elif provider == PROVIDER_EXHENTAI:
             await download_service.enqueue_exhentai_download(candidate_id)
+        else:
+            raise DownloadError("PROVIDER_UNSUPPORTED", "不支持的下载来源")
     except DownloadError as exc:
         await run_sync(_defer_manual_download, database, candidate_id, exc.code)
         logging.getLogger(__name__).warning(

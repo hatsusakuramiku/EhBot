@@ -74,7 +74,7 @@ async def enqueue_candidate_task(request, candidate_id, provider, csrf_token):
     service = deps.conversion_service(request) if provider == 'CONVERSION' else deps.download_service(request)
     try:
         result = await enqueue_work(deps.database(request), service, candidate_id, provider, payload,
-                                    available=configured_sources(request))
+                                    available=await configured_sources(request))
     except (ReviewError, DownloadError, ConversionError) as exc:
         return await render_work(request, candidate_id, error=exc.public_message,
             status_code=exc.status_code if isinstance(exc, WorkCommandError) else 400,
@@ -735,15 +735,6 @@ async def edit_metadata(
     )
 
 
-@router.post("/candidates/{candidate_id}/download")
-async def download_candidate(
-    request: Request,
-    candidate_id: int,
-    csrf_token: str = Form(),
-):
-    return await enqueue_candidate_task(request, candidate_id, 'TELEGRAM', csrf_token)
-
-
 @router.post("/candidates/{candidate_id}/telegram-user")
 async def download_candidate_with_user(
     request: Request,
@@ -752,11 +743,10 @@ async def download_candidate_with_user(
 ):
     """Fetch the uploader's archive with the MTProto user account.
 
-    A separate route from `/download` rather than a mode on it: the two use
-    different credentials and have different failure modes, and an operator whose
-    Bot API attempt failed on the 20 MB ceiling is choosing the other protocol
-    deliberately. Same shape as `/download` otherwise -- one attachment, one job,
-    refusals re-render the work page.
+    The Bot API route that used to sit beside this one is gone (R103): EhBot's
+    bot receives messages and does not fetch files, so there is one Telegram
+    download route instead of two, and no `/download` alias that could only
+    fail.
     """
     return await enqueue_candidate_task(request, candidate_id, 'TELEGRAM_USER', csrf_token)
 

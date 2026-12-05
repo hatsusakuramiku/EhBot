@@ -291,7 +291,7 @@ async def render_work(
         # and the same accessor the JSON endpoint uses so the two cannot answer
         # the form differently.
         conversion=deps.optional_service(request, "conversion_service"),
-        sources=configured_sources(request),
+        sources=await configured_sources(request),
         library_path=await effective_library_path(request),
         archived=deps.optional_service(request, "archived_work_service"),
     )

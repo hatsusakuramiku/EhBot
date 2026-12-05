@@ -58,7 +58,6 @@ from app.archive.preview import template_preview
 from app.archive.service import (
     ArchiveSettingsError,
 )
-from app.downloads.models import AUTO_DOWNLOAD_PROVIDERS
 from app.conversion.naming import (
     LibraryTemplateError,
 )
@@ -787,44 +786,44 @@ async def save_system_settings(request: Request, csrf_token: str = Form()):
         )
         if key in form
     }
-    # The priority is submitted as one rank per source, which is the shape a
-    # form can express without JavaScript; the service stores the single
-    # ordered string, because that is the shape the router reads.
-    ranks: dict[int, str] = {}
-    for code in AUTO_DOWNLOAD_PROVIDERS:
-        field = f"priority_{code}"
-        if field not in form:
-            continue
-        try:
-            rank = int(str(form.get(field) or "").strip())
-        except ValueError:
-            rank = 0
-        if (
-            rank < 1
-            or rank > len(AUTO_DOWNLOAD_PROVIDERS)
-            or rank in ranks
-        ):
-            return await render_settings(
-                request,
-                SETTINGS_SYSTEM,
-                error="下载来源优先级必须是 1–4 且每个来源各一个顺位",
-                status_code=400,
-                settings_draft=_settings_draft('system', form_values(form)),
-            )
-        ranks[rank] = code
-    if ranks:
-        if len(ranks) != len(AUTO_DOWNLOAD_PROVIDERS):
-            return await render_settings(
-                request,
-                SETTINGS_SYSTEM,
-                error="每个下载来源都要选一个顺位",
-                status_code=400,
-                settings_draft=_settings_draft('system', form_values(form)),
-            )
-        values["download_source_priority"] = ",".join(
-            ranks[rank] for rank in range(1, len(ranks) + 1)
+    # The order is submitted as one hidden field, and 上移 / 下移 submit the whole
+    # form with `move=CODE:up|down`. The move is applied to the *submitted* order
+    # rather than to the stored one, so an operator can reorder and edit a field
+    # in the same save, and the control needs no JavaScript.
+    order = str(form.get("download_source_priority") or "").strip()
+    move = str(form.get("move") or "").strip()
+    if move:
+        order = _move_priority(order, move)
+    if order:
+        values["download_source_priority"] = order
+    # An unchecked checkbox sends nothing, which is how `save()` reads 「off」 --
+    # but only the page form can express that. A partial write (the JSON client,
+    # a replay of an earlier body) must not gain a field it never sent, or the
+    # same idempotency key would hash differently.
+    if "download_source_priority" in form:
+        values["exhentai_auto_fallback"] = (
+            "1" if form.get("exhentai_auto_fallback") else ""
         )
     return await _preference_form(request, 'system', SETTINGS_SYSTEM, values=values)
+
+
+def _move_priority(order: str, move: str) -> str:
+    """Swap one source with its neighbour in a submitted comma-separated order.
+
+    Unknown codes and out-of-range directions are passed through unchanged: the
+    service validates the result anyway, and a stale page should get 「未知的下载
+    来源」 rather than a silently different order.
+    """
+    codes = [code.strip().upper() for code in order.split(",") if code.strip()]
+    code, _, direction = move.partition(":")
+    code = code.strip().upper()
+    if code not in codes:
+        return order
+    index = codes.index(code)
+    target = index - 1 if direction.strip().lower() == "up" else index + 1
+    if 0 <= target < len(codes):
+        codes[index], codes[target] = codes[target], codes[index]
+    return ",".join(codes)
 
 
 @router.post("/archive-settings/torrent")

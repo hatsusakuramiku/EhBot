@@ -32,6 +32,7 @@ from fastapi import APIRouter, Request
 
 from app.api import deps
 from app.api.contracts import ApiError
+from app.downloads.availability import eh_account_available_async
 from app.review.commands import WorkCommandError, WorkCommands
 from app.api.serializers import (
     filter_origin,
@@ -55,7 +56,6 @@ from app.downloads.models import (
     PROVIDER_CONVERSION,
     PROVIDER_EH_TORRENT,
     PROVIDER_EXHENTAI,
-    PROVIDER_TELEGRAM,
     PROVIDER_TELEGRAM_USER,
     PROVIDER_TELEGRAPH,
 )
@@ -85,7 +85,6 @@ _DOWNLOAD_STATUSES: frozenset[str] = frozenset(
 #: `PROVIDER_CONVERSION` is absent for the reason it is absent from
 #: `SUPPORTED_PROVIDERS`: packaging is not a source an operator picks.
 _SOURCE_ROUTES: dict[str, str] = {
-    PROVIDER_TELEGRAM: "download",
     PROVIDER_TELEGRAM_USER: "telegram-user",
     PROVIDER_EXHENTAI: "exhentai-archive",
     PROVIDER_TELEGRAPH: "telegraph",
@@ -207,15 +206,9 @@ def _source_actions(candidate, sources: frozenset[str]) -> list[dict[str, Any]]:
             None if candidate.preview_url else "没有预览页",
         ),
         (
-            PROVIDER_TELEGRAM,
-            _has_archive(candidate),
-            None,
-        ),
-        (
-            # Offered whenever there is an attachment *and* an account, at any
-            # size: the operator reaching for this button is usually the one whose
-            # 20 MB attempt just failed, and hiding it under a size test would
-            # make the recovery path invisible on exactly those works.
+            # Offered whenever there is an attachment *and* a logged-in account,
+            # at any size: MTProto has no Bot API ceiling, so the size test that
+            # used to decide this is gone with the Bot route (R103).
             PROVIDER_TELEGRAM_USER,
             _has_archive(candidate) and PROVIDER_TELEGRAM_USER in sources,
             None
@@ -586,7 +579,7 @@ async def get_work(request: Request, candidate_id: int) -> dict:
         candidate_id,
         download=deps.optional_service(request, "download_service"),
         conversion=deps.optional_service(request, "conversion_service"),
-        sources=configured_sources(request),
+        sources=await configured_sources(request),
         library_path=await effective_library_path(request),
         archived=deps.optional_service(request, "archived_work_service"),
     )
@@ -599,23 +592,28 @@ async def get_work(request: Request, candidate_id: int) -> dict:
     return snapshot
 
 
-def configured_sources(request: Request) -> frozenset[str]:
-    """Which providers this deployment can actually reach.
+async def configured_sources(request: Request) -> frozenset[str]:
+    """Which providers this deployment can actually reach, right now.
 
     A source whose service was never configured is absent rather than offered:
     the enqueue would fail at the first call, and an operator has no way to tell
-    that button from a working one until it does.
+    that button from a working one until it does. Since R103 two of the answers
+    are about *credentials*, not about a service object existing -- see
+    `app/downloads/availability.py` for why that distinction cost a button.
     """
-    found = {PROVIDER_TELEGRAM}
+    found: set[str] = set()
     manager = deps.optional_service(request, "connection_manager")
     if manager is not None and manager.user_download_available():
         found.add(PROVIDER_TELEGRAM_USER)
     if deps.optional_service(request, "torrent_service") is not None:
         found.add(PROVIDER_EH_TORRENT)
-    if deps.optional_service(request, "exhentai_service") is not None:
-        found.add(PROVIDER_EXHENTAI)
     if deps.optional_service(request, "telegraph_service") is not None:
         found.add(PROVIDER_TELEGRAPH)
+    if (
+        deps.optional_service(request, "exhentai_service") is not None
+        and await eh_account_available_async(deps.database(request))
+    ):
+        found.add(PROVIDER_EXHENTAI)
     return frozenset(found)
 
 

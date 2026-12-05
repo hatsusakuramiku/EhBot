@@ -26,7 +26,8 @@ async def environment(tmp_path):
                            "VALUES(1, 'PENDING_REVIEW', 123, 'https://telegra.ph/fixture')")
     download = DownloadService(database, tmp_path / 'work')
     orchestrator = ReviewOrchestrator(database, lambda: download,
-        torrent_available=lambda: False, telegraph_available=lambda: True, telegram_available=lambda: False)
+        torrent_available=lambda: False, telegraph_available=lambda: True,
+        exhentai_available=lambda: False, exhentai_auto_fallback=lambda: False)
     return database, WorkCommands(database), download, orchestrator
 
 

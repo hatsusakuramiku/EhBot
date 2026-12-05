@@ -31,7 +31,7 @@ async def test_edit_defers_until_selected_attempt_finishes_cleanup(tmp_path, mon
         c.execute("UPDATE candidates SET status = 'APPROVED' WHERE id = ?", (cid,))
     service = DownloadService(db, tmp_path / 'work')
     candidate = await db.get_candidate(cid)
-    result = await service.enqueue_telegram_download(cid, candidate.messages[0].attachments[0])
+    result = await service.enqueue_telegram_user_download(cid, candidate.messages[0].attachments[0])
     job_id = result.job_id
     entered, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     async def produce(job):

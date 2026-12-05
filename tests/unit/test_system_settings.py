@@ -29,6 +29,7 @@ from app.settings.service import (
     SETTING_LOG_LEVEL,
     SETTING_SOURCE_CONCURRENCY,
     SETTING_DOWNLOAD_SOURCE_PRIORITY,
+    SETTING_EXHENTAI_AUTO_FALLBACK,
     SETTING_TIMEZONE,
     SystemSettingsError,
     SystemSettingsService,
@@ -285,14 +286,21 @@ class TestDownloadSourcePriority:
         assert snapshot["download_source_priority"] == list(
             DEFAULT_DOWNLOAD_SOURCE_PRIORITY
         )
-        assert snapshot["download_source_priority"][0] == "TELEGRAM_USER"
-        assert "EXHENTAI" not in snapshot["download_source_priority"]
+        # R103: four sources, in the operator's stated order, with the GP-spending
+        # one last and switched off.
+        assert snapshot["download_source_priority"] == [
+            "TELEGRAM_USER",
+            "TELEGRAPH",
+            "EH_TORRENT",
+            "EXHENTAI",
+        ]
+        assert snapshot["exhentai_auto_fallback"] is False
         assert snapshot["download_source_priority_overridden"] is False
 
     @pytest.mark.asyncio
     async def test_a_saved_order_round_trips(self, tmp_path: Path) -> None:
         settings = await service(tmp_path)
-        order = ["EH_TORRENT", "TELEGRAM", "TELEGRAPH", "TELEGRAM_USER"]
+        order = ["EH_TORRENT", "TELEGRAPH", "EXHENTAI", "TELEGRAM_USER"]
 
         await settings.save({SETTING_DOWNLOAD_SOURCE_PRIORITY: ",".join(order)})
 
@@ -307,19 +315,36 @@ class TestDownloadSourcePriority:
     ) -> None:
         settings = await service(tmp_path)
 
-        # The route turns 1..4 ranks into one ordered string and hands the
-        # service the result; the remaining codes keep their default place at
-        # the end so a partial list cannot silently drop a source.
+        # The form hands the service an ordered string; the remaining codes keep
+        # their default place at the end so a partial list cannot silently drop a
+        # source.
         saved = await settings.save(
-            {SETTING_DOWNLOAD_SOURCE_PRIORITY: "TELEGRAPH,TELEGRAM"}
+            {SETTING_DOWNLOAD_SOURCE_PRIORITY: "TELEGRAPH,EXHENTAI"}
         )
 
         assert saved["download_source_priority"] == [
             "TELEGRAPH",
-            "TELEGRAM",
+            "EXHENTAI",
             "TELEGRAM_USER",
             "EH_TORRENT",
         ]
+
+    @pytest.mark.asyncio
+    async def test_the_archive_download_fallback_is_a_separate_switch(
+        self, tmp_path: Path
+    ) -> None:
+        """`EXHENTAI` in the order is a position, not permission (R103)."""
+        settings = await service(tmp_path)
+
+        assert (await settings.snapshot())["exhentai_auto_fallback"] is False
+
+        await settings.save({SETTING_EXHENTAI_AUTO_FALLBACK: "1"})
+        snapshot = await settings.snapshot()
+
+        assert snapshot["exhentai_auto_fallback"] is True
+        assert snapshot["exhentai_auto_fallback_overridden"] is True
+        # Turning it on must not reorder anything.
+        assert snapshot["download_source_priority"][-1] == "EXHENTAI"
 
     @pytest.mark.asyncio
     async def test_an_unknown_source_is_refused(self, tmp_path: Path) -> None:

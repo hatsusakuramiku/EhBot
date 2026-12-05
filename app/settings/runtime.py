@@ -31,6 +31,7 @@ async def refresh_system(request: Request, service) -> None:
         snapshot = await service.snapshot()
         state.display_timezone = snapshot['timezone']
         state.download_source_priority = tuple(snapshot['download_source_priority'])
+        state.exhentai_auto_fallback = bool(snapshot['exhentai_auto_fallback'])
         apply_runtime_log_level(snapshot['log_level'])
 
 

@@ -57,50 +57,11 @@ async def source(db, account, *, file_id="file", gid=123, file_unique_id="unique
 
 
 def download_service(db, accounts, client, tmp_path):
-    async def bot_context():
-        context = current_account_context.get()
-        return context.values["bot_token"], client
+    # R103: the Bot API download route is gone, so there is no bot client factory
+    # and no bot resolver to hand over -- only the MTProto route remains.
     return DownloadService(db, tmp_path / "work", account_scope=accounts.use_kind,
-        telegram_client_factory=bot_context, telegram_user_client=accounts.telegram_user_context,
-        telegram_user_source=accounts.resolve_telegram_user_source,
-        telegram_bot_source=accounts.resolve_telegram_bot_source)
-
-
-@pytest.mark.asyncio
-async def test_second_bot_observation_uses_second_token_and_records_attempt_binding(environment, tmp_path):
-    db, accounts, create, requests, client = environment
-    a, b = await create("TG_BOT", "a"), await create("TG_BOT", "b")
-    await source(db, a, file_id="a-file")
-    candidate = await source(db, b, file_id="b-file")
-    attachment = candidate.messages[1].attachments[0]
-    service = download_service(db, accounts, client, tmp_path)
-    result = await service.enqueue_telegram_download(candidate.candidate_id, attachment)
-    job = service._claim_pending_job_sync()
-    await service._execute_attempt(job)
-    assert "/botfixture-b/getFile" in requests and "/botfixture-a/getFile" not in requests
-    with db.connection() as c:
-        details, state = c.execute("SELECT details_json, state FROM download_jobs WHERE id = ?", (result.job_id,)).fetchone()
-        assert state == "COMPLETED"
-        assert json.loads(details)["origin_account_id"] == b
-        assert json.loads(details)["observation_id"] == candidate.messages[1].observation_id
-        assert c.execute("SELECT account_id FROM account_execution_bindings").fetchall() == [(b,)]
-
-
-@pytest.mark.asyncio
-async def test_stale_observation_never_contacts_bot(environment, tmp_path):
-    db, accounts, create, requests, client = environment
-    a = await create("TG_BOT", "a")
-    candidate = await source(db, a)
-    attachment = candidate.messages[0].attachments[0]
-    service = download_service(db, accounts, client, tmp_path)
-    result = await service.enqueue_telegram_download(candidate.candidate_id, attachment)
-    with db.connection() as c:
-        c.execute("UPDATE source_messages SET observation_revision = observation_revision + 1")
-    await service._execute_attempt(service._claim_pending_job_sync())
-    assert not requests
-    with db.connection() as c:
-        assert c.execute("SELECT state, error_code FROM download_jobs WHERE id = ?", (result.job_id,)).fetchone() == (
-            "FAILED", "TELEGRAM_SOURCE_CHANGED")
+        telegram_user_client=accounts.telegram_user_context,
+        telegram_user_source=accounts.resolve_telegram_user_source)
 
 
 @pytest.mark.asyncio
@@ -213,20 +174,6 @@ async def test_disabling_bound_user_waits_for_transfer_cleanup_and_keeps_slot(en
     await worker
     assert (await service.get_task(result.task_id))["status"] == "FAILED"
     assert not accounts.runtime._leases
-
-
-@pytest.mark.asyncio
-async def test_spoofed_bot_file_or_account_is_rejected_before_enqueue(environment, tmp_path):
-    db, accounts, create, _, client = environment
-    a, b = await create("TG_BOT", "a"), await create("TG_BOT", "b")
-    candidate = await source(db, a)
-    attachment = candidate.messages[0].attachments[0]
-    service = download_service(db, accounts, client, tmp_path)
-    for changed in ({"file_id": "other-file"}, {"account_id": b}, {"observation_revision": 99}):
-        with pytest.raises(DownloadError):
-            await service.enqueue_telegram_download(candidate.candidate_id, {**attachment, **changed})
-    with db.connection() as c:
-        assert c.execute("SELECT count(*) FROM download_jobs").fetchone() == (0,)
 
 
 @pytest.mark.asyncio

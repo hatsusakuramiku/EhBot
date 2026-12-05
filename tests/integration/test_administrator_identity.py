@@ -215,7 +215,11 @@ async def test_migration_026_preserves_identity_and_is_repeatable(tmp_path):
     admin = await db.get_administrator()
     assert (admin.id, admin.username, admin.revision, admin.auth_epoch) == (1, 'Owner', 0, 0)
     with db.connection() as conn:
-        assert conn.execute('SELECT COUNT(*) FROM schema_migrations').fetchone()[0] == 39
+        # Counted from the directory rather than pinned to a number: every phase
+        # that adds a migration would otherwise have to edit this line, and the
+        # point of the assertion is 「初始化跑完了全部迁移」, not a specific total.
+        expected = len(list(Path('app/db/migrations').glob('*.sql')))
+        assert conn.execute('SELECT COUNT(*) FROM schema_migrations').fetchone()[0] == expected
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("INSERT INTO admin_users (username, password_hash) VALUES ('second', 'test-hash')")
 

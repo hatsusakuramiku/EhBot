@@ -186,10 +186,25 @@ def persist_bilingual_tags(database: Database, candidate_id: int) -> None:
             )
 
 
+def give_preview_page(database: Database, candidate_id: int) -> None:
+    """Make a work routable with no account configured.
+
+    R103's default order is TG 大文件 → 预览页 → qB → Eh 原档, and this fixture
+    has no Telegram account, no torrent and no paid EH account. A preview link is
+    the one route a bare deployment can always take.
+    """
+    with database._connect() as connection:  # noqa: SLF001
+        connection.execute(
+            "UPDATE candidates SET preview_url = ? WHERE id = ?",
+            (f"https://telegra.ph/preview-{candidate_id}", candidate_id),
+        )
+
+
 def test_approve_automatically_enqueues_download(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
     database = Database(settings.data_path / "ehbot.db")
     candidate_id = asyncio.run(seed_candidate(database))
+    give_preview_page(database, candidate_id)
 
     with TestClient(create_app(settings, telegram_transport=bot_transport()), follow_redirects=False) as client:
         authenticate(client, settings)
@@ -208,7 +223,7 @@ def test_approve_automatically_enqueues_download(tmp_path: Path) -> None:
         )
     )
     assert len(jobs) == 1
-    assert jobs[0].provider == "TELEGRAM"
+    assert jobs[0].provider == "TELEGRAPH"
 
 def test_reject_does_not_require_reason(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
@@ -589,6 +604,8 @@ def test_batch_review_approves_and_rejects_multiple_candidates(
         )
         for index in range(2)
     ]
+    for candidate_id in approve_ids:
+        give_preview_page(database, candidate_id)
     reject_ids = [
         asyncio.run(
             seed_candidate(

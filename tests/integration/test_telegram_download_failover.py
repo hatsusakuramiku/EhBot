@@ -134,68 +134,6 @@ async def test_replacement_waits_for_old_account_scope_cleanup(environment, tmp_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("same_document", [True, False])
-async def test_bot_replacement_uses_only_its_own_observed_file_id(environment, tmp_path, same_document):
-    db, accounts, create, _, _ = environment
-    a, b = await create("TG_BOT", "a"), await create("TG_BOT", "b")
-    await source(db, a, file_id="a-file", file_unique_id="AgADKgAH")
-    candidate = await source(db, b, file_id="b-file", file_unique_id="AgADKgAH" if same_document else "AgADKQAH")
-    seen = []
-
-    async def handler(request):
-        seen.append((request.url.path, request.url.params.get("file_id")))
-        if request.url.path == "/botfixture-a/getFile":
-            assert request.url.params["file_id"] == "a-file"
-            return httpx.Response(401, json={"ok": False, "description": "Unauthorized"})
-        if request.url.path == "/botfixture-b/getFile":
-            assert request.url.params["file_id"] == "b-file"
-            return httpx.Response(200, json={"ok": True, "result": {
-                "file_id": "b-file", "file_unique_id": "AgADKgAH", "file_path": "book.zip", "file_size": 4}})
-        assert request.url.path == "/file/botfixture-b/book.zip"
-        return httpx.Response(200, content=b"book")
-
-    async with httpx.AsyncClient(base_url="https://api.telegram.org", transport=httpx.MockTransport(handler)) as client:
-        service = download_service(db, accounts, client, tmp_path)
-        result = await service.enqueue_telegram_download(candidate.candidate_id, candidate.messages[0].attachments[0])
-        await service._process_one()
-        assert (await service.get_task(result.task_id))["status"] == "STOPPING"
-        assert await service.process_operations() == 1
-        if same_document:
-            assert await service._process_one()
-        task = await service.get_task(result.task_id)
-        assert task["status"] == ("COMPLETED" if same_document else "FAILED")
-        assert len(task["attempts"]) == (2 if same_document else 1)
-        assert seen == ([("/botfixture-a/getFile", "a-file"), ("/botfixture-b/getFile", "b-file"),
-                         ("/file/botfixture-b/book.zip", None)] if same_document else [("/botfixture-a/getFile", "a-file")])
-
-
-@pytest.mark.asyncio
-async def test_bot_file_identity_change_never_downloads_or_publishes_bytes(environment, tmp_path):
-    db, accounts, create, _, _ = environment
-    account = await create("TG_BOT", "a")
-    candidate = await source(db, account, file_id="a-file", file_unique_id="AgADKgAH")
-    seen = []
-
-    async def handler(request):
-        seen.append(request.url.path)
-        assert request.url.path == "/botfixture-a/getFile"
-        return httpx.Response(200, json={"ok": True, "result": {
-            "file_id": "a-file", "file_unique_id": "AgADKQAH", "file_path": "wrong.zip", "file_size": 4}})
-
-    async with httpx.AsyncClient(base_url="https://api.telegram.org", transport=httpx.MockTransport(handler)) as client:
-        service = download_service(db, accounts, client, tmp_path)
-        result = await service.enqueue_telegram_download(candidate.candidate_id, candidate.messages[0].attachments[0])
-        await service._process_one()
-        assert await service.process_operations() == 1
-        task = await service.get_task(result.task_id)
-        assert task["status"] == "FAILED" and len(task["attempts"]) == 1
-        assert task["attempts"][0]["error_code"] == "TELEGRAM_FILE_IDENTITY_CHANGED"
-    assert seen == ["/botfixture-a/getFile"]
-    with db.connection() as connection:
-        assert connection.execute("SELECT count(*) FROM artifacts").fetchone() == (0,)
-
-
-@pytest.mark.asyncio
 async def test_failing_pool_is_finite_across_restart_and_does_not_add_new_accounts(environment, tmp_path, monkeypatch):
     db, accounts, create, _, client = environment
     a, b = await create("TG_USER", "a"), await create("TG_USER", "b")
@@ -593,67 +531,6 @@ async def test_interrupted_stop_processor_preserves_cleanup_and_operator_cancel(
     assert task["status"] == ("PENDING" if cancel_order == "no-cancel" else "CANCELLED")
     assert task["attempts"][0]["status"] == "CANCELLED"
     assert seen == (["download-a", "probe-b"] if cancel_order == "no-cancel" else ["download-a"])
-
-
-@pytest.mark.asyncio
-async def test_bot_disable_drains_stream_before_using_other_bots_own_file_id(environment, tmp_path):
-    db, accounts, create, _, _ = environment
-    a, b = await create("TG_BOT", "a"), await create("TG_BOT", "b")
-    await source(db, a, file_id="a-file", file_unique_id="AgADKgAH")
-    candidate = await source(db, b, file_id="b-file", file_unique_id="AgADKgAH")
-    entered, cleaning, release, exited = (asyncio.Event() for _ in range(4))
-    seen = []
-
-    class Stream(httpx.AsyncByteStream):
-        async def __aiter__(self):
-            entered.set()
-            try:
-                yield b"part"
-                await asyncio.Event().wait()
-            finally:
-                cleaning.set()
-                await release.wait()
-                exited.set()
-
-    async def handler(request):
-        seen.append((request.url.path, request.url.params.get("file_id")))
-        if request.url.path.endswith("getFile"):
-            own_file = "a-file" if request.url.path == "/botfixture-a/getFile" else "b-file"
-            assert request.url.params["file_id"] == own_file
-            if own_file == "b-file":
-                assert exited.is_set()
-            return httpx.Response(200, json={"ok": True, "result": {
-                "file_id": own_file, "file_unique_id": "AgADKgAH", "file_path": "book.zip", "file_size": 4}})
-        if request.url.path == "/file/botfixture-a/book.zip":
-            return httpx.Response(200, stream=Stream())
-        assert request.url.path == "/file/botfixture-b/book.zip" and exited.is_set()
-        return httpx.Response(200, content=b"book")
-
-    async with httpx.AsyncClient(base_url="https://api.telegram.org", transport=httpx.MockTransport(handler)) as client:
-        service = download_service(db, accounts, client, tmp_path)
-        accounts._process_queue_operations = service.process_operations
-        result = await service.enqueue_telegram_download(candidate.candidate_id, candidate.messages[0].attachments[0])
-        worker = asyncio.create_task(service._process_one())
-        stopping = None
-        try:
-            await asyncio.wait_for(entered.wait(), 3)
-            account = await accounts.registry.get(a)
-            await accounts.stop_account(a, "disable", expected_revision=account["revision"], idempotency_key="stop-bot-a")
-            stopping = asyncio.create_task(accounts.process_operations())
-            await asyncio.wait_for(cleaning.wait(), 3)
-            assert not stopping.done() and not exited.is_set()
-            assert (await service.get_task(result.task_id))["status"] == "STOPPING"
-            assert len(seen) == 2
-        finally:
-            release.set()
-            await asyncio.wait_for(asyncio.gather(worker, *([stopping] if stopping else []), return_exceptions=True), 5)
-        assert stopping.result() == 1
-        assert await service._process_one()
-        task = await service.get_task(result.task_id)
-        assert task["status"] == "COMPLETED"
-        assert [attempt["status"] for attempt in task["attempts"]] == ["CANCELLED", "COMPLETED"]
-    assert seen == [("/botfixture-a/getFile", "a-file"), ("/file/botfixture-a/book.zip", None),
-                    ("/botfixture-b/getFile", "b-file"), ("/file/botfixture-b/book.zip", None)]
 
 
 @pytest.mark.asyncio

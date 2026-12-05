@@ -83,10 +83,7 @@ async def test_enqueue_requires_approved_candidate(tmp_path: Path) -> None:
     candidate_id = await seed_archive(database, file_name="comic.cbz")
     service = DownloadService(database, tmp_path / "work")
     with pytest.raises(DownloadError):
-        await service.enqueue_telegram_download(
-            candidate_id,
-            {"file_id": "x", "file_name": "x.cbz"},
-        )
+        await service.enqueue_exhentai_download(candidate_id)
 
 
 @pytest.mark.asyncio
@@ -100,14 +97,8 @@ async def test_enqueue_after_approval_is_idempotent(tmp_path: Path) -> None:
             "UPDATE candidates SET status = 'APPROVED' WHERE id = ?",
             (candidate_id,),
         )
-    first = await service.enqueue_telegram_download(
-        candidate_id,
-        {"file_id": "x", "file_name": "x.cbz"},
-    )
-    second = await service.enqueue_telegram_download(
-        candidate_id,
-        {"file_id": "x", "file_name": "x.cbz"},
-    )
+    first = await service.enqueue_exhentai_download(candidate_id)
+    second = await service.enqueue_exhentai_download(candidate_id)
     assert first.created is True
     assert second.created is False
     assert first.job_id == second.job_id
@@ -176,10 +167,7 @@ async def test_enqueueing_again_revives_a_failed_job_row(tmp_path: Path) -> None
             (DOWNLOAD_STATE_FAILED, "TELEGRAM_DOWNLOAD_FAILED", "连接超时", job_id),
         )
 
-    again = await service.enqueue_telegram_download(
-        candidate_id,
-        {"file_id": "x", "file_name": "x.cbz"},
-    )
+    again = await service.enqueue_exhentai_download(candidate_id)
     assert again.job_id == job_id
     # Not a new task: the caller's flash message must not claim one was created.
     assert again.created is False
@@ -213,10 +201,7 @@ async def test_enqueueing_again_leaves_a_completed_job_alone(
             (DOWNLOAD_STATE_COMPLETED, job_id),
         )
 
-    again = await service.enqueue_telegram_download(
-        candidate_id,
-        {"file_id": "x", "file_name": "x.cbz"},
-    )
+    again = await service.enqueue_exhentai_download(candidate_id)
     assert again.job_id == job_id
     assert job_state(database, job_id) == DOWNLOAD_STATE_COMPLETED
 
@@ -231,10 +216,7 @@ async def test_worker_failure_updates_candidate_status(tmp_path: Path) -> None:
             (candidate_id,),
         )
     service = DownloadService(database, tmp_path / "work")
-    await service.enqueue_telegram_download(
-        candidate_id,
-        {"file_id": "x", "file_name": "x.cbz"},
-    )
+    await service.enqueue_exhentai_download(candidate_id)
 
     assert await service._process_one() is True  # noqa: SLF001
 
@@ -261,10 +243,7 @@ async def test_a_failed_candidate_switches_source_without_re_review(
             (candidate_id,),
         )
     service = DownloadService(database, tmp_path / "work")
-    await service.enqueue_telegram_download(
-        candidate_id,
-        {"file_id": "x", "file_name": "x.cbz"},
-    )
+    await service.enqueue_exhentai_download(candidate_id)
     assert await service._process_one() is True  # noqa: SLF001
 
     candidate = await database.get_candidate(candidate_id)
@@ -276,136 +255,6 @@ async def test_a_failed_candidate_switches_source_without_re_review(
     again = await service.enqueue_telegraph_download(candidate_id)
     assert again.job_id > 0
     assert again.created is True
-
-
-@pytest.mark.asyncio
-async def test_enqueue_rejects_non_archive_attachment(tmp_path: Path) -> None:
-    database = Database(tmp_path / "ehbot.db")
-    candidate_id = await seed_archive(database, file_name="comic.cbz")
-    with database._connect() as connection:  # noqa: SLF001
-        connection.execute(
-            "UPDATE candidates SET status = 'APPROVED' WHERE id = ?",
-            (candidate_id,),
-        )
-    service = DownloadService(database, tmp_path / "work")
-    with pytest.raises(DownloadError):
-        await service.enqueue_telegram_download(
-            candidate_id,
-            {"file_id": ""},
-        )
-
-
-class _TelegramTransport(httpx.MockTransport):
-    def __init__(self, payload: bytes) -> None:
-        super().__init__(self._handler)
-        self._payload = payload
-
-    async def _handler(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/getFile"):
-            return httpx.Response(
-                200,
-                json={
-                    "ok": True,
-                    "result": {
-                        "file_id": "tg-file-id",
-                        "file_unique_id": "tg-file-unique",
-                        "file_path": "documents/tg-file-id",
-                        "file_size": len(self._payload),
-                    },
-                },
-            )
-        if request.url.path.endswith("/getMe"):
-            return httpx.Response(
-                200,
-                json={
-                    "ok": True,
-                    "result": {
-                        "id": 1,
-                        "username": "ehbot_test",
-                        "first_name": "EhBot Test",
-                    },
-                },
-            )
-        if "/file/bot" in request.url.path:
-            return httpx.Response(200, content=self._payload)
-        return httpx.Response(200, json={"ok": True, "result": []})
-
-
-def test_full_download_workflow_writes_artifact(tmp_path: Path) -> None:
-    settings = make_settings(tmp_path)
-
-    async def seed() -> int:
-        database = Database(settings.data_path / "ehbot.db")
-        candidate_id = await seed_archive(database, file_name="comic.cbz")
-        with database._connect() as connection:  # noqa: SLF001
-            connection.execute(
-                "UPDATE candidates SET status = 'APPROVED' WHERE id = ?",
-                (candidate_id,),
-            )
-        return candidate_id
-
-    candidate_id = asyncio.run(seed())
-    payload = b"PK" + b"\x00" * 4094
-
-    with TestClient(
-        create_app(
-            settings,
-            telegram_transport=_TelegramTransport(payload),
-        ),
-        follow_redirects=False,
-    ) as client:
-        # Authenticate
-        bootstrap = (
-            settings.data_path / "bootstrap_admin_password"
-        ).read_text(encoding="utf-8")
-        page = client.get("/login")
-        client.post(
-            "/login",
-            data={
-                "username": "admin",
-                "password": bootstrap,
-                "csrf_token": page.context["csrf_token"],
-            },
-        )
-        page = client.get("/settings/passwords")
-        client.post(
-            "/change-password",
-            data={
-                "expected_revision": client.get("/api/v1/auth/profile").json()["revision"],
-                "current_password": bootstrap,
-                "new_password": "new-password-with-12-characters",
-                "confirmation": "new-password-with-12-characters",
-                "csrf_token": page.context["csrf_token"],
-            },
-        )
-        # Startup restored the same synthetic Bot that received the fixture.
-        assert client.app.state.connection_manager.telegram_available()
-        # Trigger download
-        page = client.get(f"/works/{candidate_id}")
-        response = client.post(
-            f"/candidates/{candidate_id}/download",
-            data={**observed_review(client, candidate_id), "csrf_token": page.context["csrf_token"]},
-        )
-        assert response.status_code == 303
-
-        # Wait for worker
-        asyncio.run(asyncio.sleep(2.0))
-
-        database = Database(settings.data_path / "ehbot.db")
-        service = DownloadService(database, settings.work_path)
-        jobs = asyncio.run(service.list_jobs_for_candidate(candidate_id))
-        assert jobs
-        job = jobs[0]
-        assert job.state == DOWNLOAD_STATE_COMPLETED
-        assert job.artifact_path
-        path = Path(job.artifact_path)
-        assert path.exists()
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == (
-            hashlib.sha256(payload).hexdigest()
-        )
-        candidate = asyncio.run(database.get_candidate(candidate_id))
-        assert candidate is not None
-        assert candidate.status == "DOWNLOADED"
 
 
 def test_downloads_dashboard_renders(tmp_path: Path) -> None:
@@ -447,17 +296,19 @@ def test_downloads_dashboard_renders(tmp_path: Path) -> None:
 
 
 async def approved_job(database: Database, service: DownloadService) -> tuple[int, int]:
-    """Seed an approved candidate with one queued Telegram job."""
+    """Seed an approved candidate with one queued job.
+
+    R103 removed the Bot download route, so this uses the archive route: the
+    tests below are about queue transitions, and any runnable provider produces
+    the same states.
+    """
     candidate_id = await seed_archive(database, file_name="comic.cbz")
     with database._connect() as connection:  # noqa: SLF001
         connection.execute(
             "UPDATE candidates SET status = 'APPROVED' WHERE id = ?",
             (candidate_id,),
         )
-    result = await service.enqueue_telegram_download(
-        candidate_id,
-        {"file_id": "x", "file_name": "x.cbz"},
-    )
+    result = await service.enqueue_exhentai_download(candidate_id)
     return candidate_id, result.job_id
 
 
@@ -499,7 +350,12 @@ async def test_retry_requeues_a_failed_job_without_duplicating_it(
 async def test_retry_is_refused_when_the_failure_is_permanent(
     tmp_path: Path,
 ) -> None:
-    """A file over the Bot API size ceiling can never succeed on a retry."""
+    """A permanent failure is never worth a retry.
+
+`TELEGRAM_FILE_TOO_BIG` is one of the codes still classified as permanent: the
+Bot route that raised it is gone (R103), but a historical row can carry it and
+the retry button has to keep refusing.
+    """
     database = Database(tmp_path / "ehbot.db")
     service = DownloadService(database, tmp_path / "work")
     _, job_id = await approved_job(database, service)
@@ -606,12 +462,16 @@ async def test_failed_job_stays_visible_on_the_dashboard(tmp_path: Path) -> None
 def enqueue_raw(
     database: Database, candidate_id: int, key: str, priority: int
 ) -> int:
-    """Insert a queued Telegram job directly, so only the ordering is tested."""
+    """Insert a queued job directly, so only the ordering is tested.
+
+The provider has to be one the worker claims: since R103 `TELEGRAM` rows are
+historical and are never claimed again.
+    """
     with database._connect() as connection:  # noqa: SLF001
         cursor = connection.execute(
             "INSERT INTO download_jobs (candidate_id, idempotency_key, "
             "provider, state, priority, details_json) "
-            "VALUES (?, ?, 'TELEGRAM', ?, ?, '{}')",
+            "VALUES (?, ?, 'TELEGRAPH', ?, ?, '{}')",
             (candidate_id, key, DOWNLOAD_STATE_PENDING, priority),
         )
     return int(cursor.lastrowid)

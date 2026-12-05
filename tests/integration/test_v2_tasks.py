@@ -42,7 +42,8 @@ def test_capabilities_directory_and_account_alias_do_not_expose_secrets(task_cli
     assert capability['administrator']['password_login_requires_username'] is True
     assert capability['realtime']['accepted_frame_is_durable'] is False
     sources = {row['provider']: row for row in capability['sources']}
-    assert sources['TELEGRAM']['configured'] is False
+    # R103 retired the Bot download route, so it is not a capability at all.
+    assert 'TELEGRAM' not in sources
     assert sources['EXHENTAI']['available'] is False
     assert sources['EH_TORRENT']['configured'] is False
     assert sources['TELEGRAPH']['supported'] is True

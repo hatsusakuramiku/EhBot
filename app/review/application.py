@@ -77,7 +77,7 @@ async def enqueue_work(database, service, candidate_id, provider, payload, *, av
             if candidate is None:
                 raise WorkCommandError('CANDIDATE_NOT_FOUND', '作品不存在或已被删除', status_code=404)
             attachment = None
-            if provider in {'TELEGRAM', 'TELEGRAM_USER'}:
+            if provider in {'TELEGRAM_USER'}:
                 archives = [item for message in candidate.messages for item in message.attachments if item.get('type') == 'archive']
                 attachment = select_telegram_attachment(archives, provider)
                 if attachment is None:

@@ -20,7 +20,7 @@ async def test_concurrent_claimers_share_one_local_slot(tmp_path, kind):
         c.execute("INSERT INTO candidates(id, status) VALUES(2, 'APPROVED'), (3, 'APPROVED')")
         for work_id in (2, 3):
             c.execute('INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state, details_json) VALUES(?, ?, ?, ?, ?)',
-                (work_id, f'fixture-{work_id}', 'TELEGRAM' if kind == 'DOWNLOAD' else 'CONVERSION',
+                (work_id, f'fixture-{work_id}', 'TELEGRAPH' if kind == 'DOWNLOAD' else 'CONVERSION',
                  'PENDING' if kind == 'DOWNLOAD' else 'CONVERSION_PENDING', '{"refile":true}'))
     service = DownloadService(db, tmp_path / 'work') if kind == 'DOWNLOAD' else ConversionService(db, tmp_path / 'work', tmp_path / 'library')
     with ThreadPoolExecutor(2) as workers:
@@ -46,10 +46,10 @@ async def test_torrent_budget_defaults_to_three_without_blocking_other_sources(t
             c.execute("UPDATE download_jobs SET state = 'WAITING_TORRENT' WHERE id = ?", (job['job_id'],))
     assert claimed == [first, second, third]
     assert downloads._claim_pending_job_sync() is None
-    telegram = pending(db, 'TELEGRAM', 6)
-    assert downloads._claim_pending_job_sync()['job_id'] == telegram
+    preview = pending(db, 'TELEGRAPH', 6)
+    assert downloads._claim_pending_job_sync()['job_id'] == preview
     with db.connection() as c:
-        c.execute("UPDATE download_jobs SET state = 'WAITING_TORRENT' WHERE id = ?", (telegram,))
+        c.execute("UPDATE download_jobs SET state = 'WAITING_TORRENT' WHERE id = ?", (preview,))
         c.execute("UPDATE download_jobs SET state = 'FAILED' WHERE id = ?", (third,))
     assert downloads._claim_pending_job_sync()['job_id'] == fourth
 
@@ -74,32 +74,39 @@ async def test_torrent_budget_reads_the_runtime_setting(tmp_path):
     assert downloads._claim_pending_job_sync()['job_id'] == third
 
 
+def _blocked_transfer(downloads, entered, cleaning, release):
+    """Hold one delivery inside the provider boundary.
+
+    R103 removed the Bot API client this test used to stub, and the point here is
+    the *slot*: the worker must keep it while a real execution is still cleaning
+    up. Patching the dispatch keeps that shape without a provider.
+    """
+    async def handle(job):
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaning.set()
+            await release.wait()
+
+    downloads._handle_job_unscoped = handle
+    return downloads
+
+
 @pytest.mark.asyncio
 async def test_local_slot_retained_through_actual_stop_cleanup(tmp_path):
     db, _, work_id = await prepare(tmp_path)
     session = WorkerSession(db)
     await session.start()
     entered, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    class Api:
-        async def get_file(self, file_id):
-            return SimpleNamespace(file_unique_id='stable', file_path='file.zip')
-        async def download_file(self, remote, destination):
-            entered.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                cleaning.set()
-                await release.wait()
-    downloads = DownloadService(db, tmp_path / 'work')
-    async def api():
-        return Api()
-    downloads._telegram_api = api
-    job_id = await downloads.enqueue_telegram_download(work_id, {'file_id': 'fixture', 'file_name': 'file.zip'}, redownload=True)
+    downloads = _blocked_transfer(DownloadService(db, tmp_path / 'work'),
+                                  entered, cleaning, release)
+    job_id = await downloads.enqueue_exhentai_download(work_id, redownload=True)
     worker = asyncio.create_task(downloads._process_one())
     stopping = None
     try:
         await asyncio.wait_for(entered.wait(), 3)
-        second = pending(db, 'TELEGRAM', 2)
+        second = pending(db, 'TELEGRAPH', 2)
         downloads._queue_control.internal_command(job_id.job_id, 'cancel')
         stopping = asyncio.create_task(downloads.process_operations())
         await asyncio.wait_for(cleaning.wait(), 3)

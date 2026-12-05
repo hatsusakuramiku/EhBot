@@ -986,25 +986,33 @@ class TestPullSource:
     def test_a_bot_pull_without_an_archive_attachment_is_refused(
         self, tmp_path: Path
     ) -> None:
-        """The page's sentence, from the page's guard."""
+        """The page's sentence, from the page's guard.
+
+        R103 removed the Bot route, so `TELEGRAM` is now an unknown provider at
+        the JSON layer rather than a route with a missing attachment. The
+        attachment guard that remains is the MTProto one.
+        """
         settings = make_settings(tmp_path)
         settings.data_path.mkdir(parents=True, exist_ok=True)
         app = create_app(settings)
         with TestClient(app) as client:
             seed(settings, [(1, "APPROVED", "Book 1")])
             log_in(client, settings)
-            responses = [
-                client.post(
-                    f"/api/v1/works/1/sources/{provider}",
-                    json={**observed_review(client, 1), },
-                    headers={CSRF_HEADER: csrf_token(client)},
-                )
-                for provider in ("TELEGRAM", "TELEGRAM_USER")
-            ]
+            retired = client.post(
+                "/api/v1/works/1/sources/TELEGRAM",
+                json={**observed_review(client, 1), },
+                headers={CSRF_HEADER: csrf_token(client)},
+            )
+            user = client.post(
+                "/api/v1/works/1/sources/TELEGRAM_USER",
+                json={**observed_review(client, 1), },
+                headers={CSRF_HEADER: csrf_token(client)},
+            )
 
-        for response in responses:
-            assert response.status_code == 400
-            assert response.json()["error"]["code"] == "ARCHIVE_ATTACHMENT_MISSING"
+        assert retired.status_code == 400
+        assert retired.json()["error"]["code"] == "PROVIDER_UNKNOWN"
+        assert user.status_code == 400
+        assert user.json()["error"]["code"] == "ARCHIVE_ATTACHMENT_MISSING"
 
     def test_an_unknown_source_lists_the_allowed_ones(
         self, tmp_path: Path
@@ -1029,7 +1037,6 @@ class TestPullSource:
         assert error["details"]["allowed"] == [
             "EH_TORRENT",
             "EXHENTAI",
-            "TELEGRAM",
             "TELEGRAM_USER",
             "TELEGRAPH",
         ]

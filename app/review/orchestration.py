@@ -24,7 +24,6 @@ from app.downloads.models import (
     AUTO_DOWNLOAD_PROVIDERS,
     PROVIDER_EH_TORRENT,
     PROVIDER_EXHENTAI,
-    PROVIDER_TELEGRAM,
     PROVIDER_TELEGRAM_USER,
     PROVIDER_TELEGRAPH,
 )
@@ -42,16 +41,16 @@ LOGGER = logging.getLogger(__name__)
 
 
 def select_telegram_attachment(archives: list[dict], provider: str) -> dict | None:
-    """Choose deterministically from persisted observations for all clients."""
-    if provider == PROVIDER_TELEGRAM:
-        return next((item for item in archives if item.get("file_id")
-                     and int(item.get("size_bytes") or 0) <= TELEGRAM_FILE_LIMIT), None)
-    return next((item for item in archives if item.get("account_kind") == "TG_USER"), archives[0] if archives else None)
+    """Choose deterministically from persisted observations for all clients.
 
-#: Bot API `getFile` ceiling for a single attachment. Above this the Telegram
-#: route cannot serve the file at all, so routing skips it rather than
-#: enqueueing a job that is guaranteed to fail.
-TELEGRAM_FILE_LIMIT = 20 * 1024 * 1024
+    Only the MTProto route remains (R103): it re-reads the message by
+    `(chat_id, message_id)`, so an attachment observed by the user account is
+    preferred and any archive is a usable fallback.
+    """
+    return next(
+        (item for item in archives if item.get("account_kind") == "TG_USER"),
+        archives[0] if archives else None,
+    )
 
 #: Re-exported so existing importers keep working; the name itself now lives in
 #: `app.review.models`, beside the actions it signs, because the timeline has to
@@ -87,7 +86,8 @@ class ReviewOrchestrator:
         torrent_available: Callable[[], bool],
         telegraph_available: Callable[[], bool],
         telegram_user_available: Callable[[], bool] | None = None,
-        telegram_available: Callable[[], bool] | None = None,
+        exhentai_available: Callable[[], bool] | None = None,
+        exhentai_auto_fallback: Callable[[], bool] | None = None,
         download_source_priority: Callable[[], tuple[str, ...]] | None = None,
     ) -> None:
         self._database = database
@@ -100,12 +100,15 @@ class ReviewOrchestrator:
         self._telegram_user_available = (
             telegram_user_available if telegram_user_available else lambda: False
         )
-        # Defaulted to 「available」 rather than to False: a caller that never
-        # wires the bot's health is every test and every embedding that only
-        # cares about the other three sources, and refusing to route to the bot
-        # for them would be a silent behaviour change dressed as a safety check.
-        self._telegram_available = (
-            telegram_available if telegram_available else lambda: True
+        # Archive Download needs a *paid* account, which is a different fact from
+        # 「the service was constructed」. Defaulted to False: a caller that never
+        # wires the probe must not spend GP on the operator's behalf.
+        self._exhentai_available = (
+            exhentai_available if exhentai_available else lambda: False
+        )
+        # ... and availability is not permission. Off unless the operator said so.
+        self._exhentai_auto_fallback = (
+            exhentai_auto_fallback if exhentai_auto_fallback else lambda: False
         )
         self._download_source_priority = (
             download_source_priority
@@ -123,23 +126,25 @@ class ReviewOrchestrator:
         whether it *can* serve this particular candidate, and a provider that
         cannot is skipped rather than reported as the answer. That is what makes
         the same list work for a book with an attachment and a book that only
-        has a preview link -- and what lets a deployment with a broken bot fall
-        through to the user account instead of queueing a job that can only
-        fail.
+        has a preview link -- and what lets a deployment with no logged-in
+        account fall through to the preview page instead of queueing a job that
+        can only fail.
 
-        The four eligibilities, all cheap reads of data already on the
-        candidate:
+        The eligibilities, all cheap reads of data already on the candidate:
 
-        * `TELEGRAM` -- some archive attachment is at or under the Bot API
-          ceiling *and* carries a `file_id`. Only the bot mints those, so an
-          attachment ingested over MTProto (or one predating a removed token)
-          is not something this route can fetch.
         * `TELEGRAM_USER` -- any archive attachment, because MTProto re-reads
           the message by `(chat_id, message_id)` and has no ceiling. It also
-          needs the stored session to be valid right now, which is the one
-          thing the connection manager tracks.
-        * `EH_TORRENT` -- gdata reported a torrent and a client is configured.
+          needs the stored session to be valid right now, which is the one thing
+          the connection manager tracks.
         * `TELEGRAPH` -- the message carried a preview page.
+        * `EH_TORRENT` -- gdata reported a torrent and a client is configured.
+        * `EXHENTAI` -- a gallery is known, a paid account is verified, **and**
+          the operator allowed the automatic router to spend GP
+          (`exhentai_auto_fallback`). Position in the order is not permission:
+          a source ranked first is still skipped while the switch is off.
+
+        The Bot API route is gone (R103): EhBot's bot receives messages and no
+        longer fetches files, so there is no `TELEGRAM` branch to fall back to.
         """
         archives = [
             item
@@ -148,14 +153,8 @@ class ReviewOrchestrator:
             if item.get("type") == "archive"
         ]
         for provider in self._download_source_priority():
-            if provider == PROVIDER_TELEGRAM:
-                attachment = self._bot_fetchable_attachment(archives)
-                if attachment is not None and self._telegram_available():
-                    return RoutedSource(PROVIDER_TELEGRAM, attachment)
-            elif provider == PROVIDER_TELEGRAM_USER:
+            if provider == PROVIDER_TELEGRAM_USER:
                 if archives and self._telegram_user_available():
-                    # An observed user source is directly reachable by its own
-                    # account; a Bot source requires a separate access check.
                     attachment = select_telegram_attachment(archives, PROVIDER_TELEGRAM_USER)
                     return RoutedSource(PROVIDER_TELEGRAM_USER, attachment)
             elif provider == PROVIDER_EH_TORRENT:
@@ -164,18 +163,14 @@ class ReviewOrchestrator:
             elif provider == PROVIDER_TELEGRAPH:
                 if candidate.preview_url and self._telegraph_available():
                     return RoutedSource(PROVIDER_TELEGRAPH)
+            elif provider == PROVIDER_EXHENTAI:
+                if (
+                    candidate.ex_gid
+                    and self._exhentai_available()
+                    and self._exhentai_auto_fallback()
+                ):
+                    return RoutedSource(PROVIDER_EXHENTAI)
         return RoutedSource(None)
-
-    @staticmethod
-    def _bot_fetchable_attachment(archives: list[dict]) -> dict | None:
-        """The attachment the Bot API could actually download, if any.
-
-        Two conditions, both required: under the 20 MB ceiling, and carrying a
-        `file_id`. The id is the stricter of the two -- it exists only on
-        attachments the Bot API itself reported, so an MTProto-only deployment
-        can never route to a provider it does not have.
-        """
-        return select_telegram_attachment(archives, PROVIDER_TELEGRAM)
 
     async def _load_reviewable(self, candidate_id: int):
         """Fetch a candidate and assert it is in a reviewable state."""
@@ -255,11 +250,7 @@ class ReviewOrchestrator:
     async def _enqueue(self, candidate_id: int, routed: RoutedSource, automatic_match=None) -> int:
         service = self._download_service()
         options = {'automatic_match': automatic_match} if automatic_match is not None else {}
-        if routed.provider == PROVIDER_TELEGRAM:
-            result = await service.enqueue_telegram_download(
-                candidate_id, routed.attachment or {}, **options
-            )
-        elif routed.provider == PROVIDER_TELEGRAM_USER:
+        if routed.provider == PROVIDER_TELEGRAM_USER:
             result = await service.enqueue_telegram_user_download(
                 candidate_id, routed.attachment or {}, **options
             )
@@ -338,7 +329,6 @@ class ReviewOrchestrator:
 
 __all__ = [
     "AUTO_OPERATOR",
-    "TELEGRAM_FILE_LIMIT",
     "ReviewOrchestrator",
     "RoutedSource",
 ]

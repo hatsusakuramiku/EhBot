@@ -29,7 +29,7 @@ async def test_reference_and_observation_interleave_without_relabelling_other_so
         c.execute("UPDATE candidates SET status = 'APPROVED' WHERE id = ?", (source,))
     download = DownloadService(db, tmp_path / 'work')
     candidate = await db.get_candidate(source)
-    job = await download.enqueue_telegram_download(source, candidate.messages[0].attachments[0])
+    job = await download.enqueue_telegram_user_download(source, candidate.messages[0].attachments[0])
     entered, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     async def produce(job):
         entered.set()

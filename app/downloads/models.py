@@ -25,13 +25,19 @@ PROVIDER_TELEGRAM = "TELEGRAM"
 #: The same uploader archive, fetched over MTProto with the operator's own
 #: account instead of the bot. A separate provider rather than a flag on
 #: `TELEGRAM` because the two differ in every way a queue row has to show: the
-#: credential, the 20 MB ceiling, the failure vocabulary, and what an operator
-#: can do about a failure. One provider with a hidden mode would report「Telegram
-#: 原档」for a job whose real problem is that a user session expired.
+#: credential, the ceiling, the failure vocabulary, and what an operator can do
+#: about a failure.
 PROVIDER_TELEGRAM_USER = "TELEGRAM_USER"
 PROVIDER_EXHENTAI = "EXHENTAI"
 PROVIDER_TELEGRAPH = "TELEGRAPH"
 PROVIDER_EH_TORRENT = "EH_TORRENT"
+
+#: Providers that can no longer start a job but still appear on historical rows.
+#: R103 retired the Bot API download: EhBot's bot is a message receiver now, and
+#: offering a `getFile` route beside MTProto meant two failure vocabularies and a
+#: 20 MB ceiling nobody could explain. The constant stays because a cancelled
+#: 2025 job still has to render its own provider.
+RETIRED_PROVIDERS: frozenset[str] = frozenset({PROVIDER_TELEGRAM})
 
 #: Packaging. Deliberately *not* in `SUPPORTED_PROVIDERS`: it shares the
 #: `download_jobs` table but the download worker must never claim one, and the
@@ -41,26 +47,25 @@ PROVIDER_EH_TORRENT = "EH_TORRENT"
 PROVIDER_CONVERSION = "CONVERSION"
 
 #: The providers the automatic router may choose between, in the order it tries
-#: them when the operator has not reordered them. `PROVIDER_EXHENTAI` is absent
-#: on purpose: Archive Download spends GP, and the requirement that spending it
-#: stays an operator decision is older than this list.
+#: them when the operator has not reordered them (R103).
 #:
-#: The user account leads: when a message carries an archive, MTProto hands back
-#: the uploader's own file with no Bot API ceiling, while the bot refuses
-#: anything above 20 MB. The bot is the fallback for a deployment with no
-#: account logged in, not the default.
+#: `TELEGRAM_USER` leads: an account hands back the uploader's own file with no
+#: Bot API ceiling. `TELEGRAPH` second -- a preview page is readable but it is a
+#: 1280 px re-encode. `EH_TORRENT` third because it is original quality but
+#: depends on peers existing. `EXHENTAI` is last and **off by default**: Archive
+#: Download spends GP, and that stays an explicit decision (`exhentai_auto_fallback`),
+#: not something a router does because the other three were unavailable.
 AUTO_DOWNLOAD_PROVIDERS: tuple[str, ...] = (
     PROVIDER_TELEGRAM_USER,
-    PROVIDER_TELEGRAM,
-    PROVIDER_EH_TORRENT,
     PROVIDER_TELEGRAPH,
+    PROVIDER_EH_TORRENT,
+    PROVIDER_EXHENTAI,
 )
 
 #: Providers the worker claims work for. `_claim_pending_job_sync` expands this
 #: into its placeholder list, so a provider added here is picked up; a provider
 #: added anywhere else would have its jobs silently left in PENDING forever.
 SUPPORTED_PROVIDERS: tuple[str, ...] = (
-    PROVIDER_TELEGRAM,
     PROVIDER_TELEGRAM_USER,
     PROVIDER_EXHENTAI,
     PROVIDER_TELEGRAPH,

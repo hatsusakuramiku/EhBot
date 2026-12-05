@@ -50,9 +50,11 @@ from app.web.deps import local_return_to
 from app.web.routes.works import resolve_origin
 
 
+#: The four sources an operator can still pick. `PROVIDER_TELEGRAM` is not here
+#: because R103 retired it: it survives on historical job rows only, and
+#: `work_actions` must never offer it as a button.
 ALL_SOURCES = frozenset(
     {
-        PROVIDER_TELEGRAM,
         PROVIDER_TELEGRAM_USER,
         PROVIDER_EXHENTAI,
         PROVIDER_TELEGRAPH,
@@ -96,7 +98,7 @@ def make_candidate(
 def make_job(
     job_id: int = 1,
     *,
-    provider: str = PROVIDER_TELEGRAM,
+    provider: str = PROVIDER_TELEGRAM_USER,
     state: str = "PENDING",
     artifact_path: str | None = None,
     artifact_cbz_path: str | None = None,
@@ -252,7 +254,7 @@ def test_fetching_metadata_needs_both_a_gallery_and_a_configured_account() -> No
 
 def test_packaging_is_offered_once_any_provider_has_left_an_archive() -> None:
     """Any completed download is packaging's input, not only Telegram's."""
-    for provider in (PROVIDER_TELEGRAM, PROVIDER_EH_TORRENT, PROVIDER_TELEGRAPH):
+    for provider in (PROVIDER_TELEGRAM_USER, PROVIDER_EH_TORRENT, PROVIDER_TELEGRAPH):
         jobs = (
             make_job(provider=provider, state="COMPLETED", artifact_path="/a.zip"),
         )
@@ -296,7 +298,6 @@ def test_every_source_is_listed_even_when_it_cannot_run() -> None:
         PROVIDER_EH_TORRENT,
         PROVIDER_EXHENTAI,
         PROVIDER_TELEGRAPH,
-        PROVIDER_TELEGRAM,
         PROVIDER_TELEGRAM_USER,
     ]
     assert [entry["available"] for entry in sources] == [
@@ -304,8 +305,8 @@ def test_every_source_is_listed_even_when_it_cannot_run() -> None:
         False,
         False,
         False,
-        False,
     ]
+    assert PROVIDER_TELEGRAM not in {entry["provider"]["code"] for entry in sources}
     by_provider = {entry["provider"]["code"]: entry for entry in sources}
     assert by_provider[PROVIDER_EH_TORRENT]["hint"] == "画廊没有可用种子"
     assert by_provider[PROVIDER_EXHENTAI]["hint"] == "没有关联画廊"
@@ -330,25 +331,39 @@ def test_a_source_the_deployment_cannot_reach_is_unavailable() -> None:
     assert by_provider[PROVIDER_EH_TORRENT]["available"] is False
     assert by_provider[PROVIDER_EXHENTAI]["available"] is False
     assert by_provider[PROVIDER_TELEGRAPH]["available"] is False
-    # Telegram is not gated on a connection: the archive is already in the
-    # message this candidate came from.
-    assert by_provider[PROVIDER_TELEGRAM]["available"] is True
+    # Since R103 the MTProto route is gated on a logged-in account too: the
+    # message holds the attachment, but fetching it needs a session.
+    assert by_provider[PROVIDER_TELEGRAM_USER]["available"] is False
 
 
-def test_telegram_is_offered_only_when_a_message_carried_an_archive() -> None:
+def test_the_retired_bot_provider_is_not_a_source_at_all() -> None:
+    """R103: no button, not even a disabled one.
+
+    The other sources stay listed when they cannot run because 「找不到按钮」 is
+    unreadable. `TELEGRAM` is different -- there is no route behind it any more,
+    so a row for it could only explain an absence that is permanent.
+    """
+    sources = work_actions(make_candidate(), (), ALL_SOURCES)["sources"]
+    assert len(sources) == 4
+    assert {entry["provider"]["code"] for entry in sources} == set(ALL_SOURCES)
+    assert all(entry["action"] != "/candidates/7/download" for entry in sources)
+
+
+def test_telegram_user_is_offered_only_when_a_message_carried_an_archive() -> None:
     photo_only = make_candidate(
         attachments=({"type": ATTACHMENT_PHOTO, "file_id": "abc"},)
     )
     sources = work_actions(photo_only, (), ALL_SOURCES)["sources"]
     by_provider = {entry["provider"]["code"]: entry for entry in sources}
-    assert by_provider[PROVIDER_TELEGRAM]["available"] is False
+    assert by_provider[PROVIDER_TELEGRAM_USER]["available"] is False
 
 
 def test_every_source_carries_the_route_that_runs_it() -> None:
     """The provider-to-route mapping lives here, not in Jinja.
 
     The page and the JSON client post to the same paths because they read the
-    same table.
+    same table. There is no `/candidates/{id}/download` any more: R103 deleted
+    the Bot API route and left the MTProto one.
     """
     sources = work_actions(make_candidate(), (), ALL_SOURCES)["sources"]
     assert {
@@ -357,7 +372,6 @@ def test_every_source_carries_the_route_that_runs_it() -> None:
         PROVIDER_EH_TORRENT: "/candidates/7/torrent",
         PROVIDER_EXHENTAI: "/candidates/7/exhentai-archive",
         PROVIDER_TELEGRAPH: "/candidates/7/telegraph",
-        PROVIDER_TELEGRAM: "/candidates/7/download",
         PROVIDER_TELEGRAM_USER: "/candidates/7/telegram-user",
     }
 
@@ -652,7 +666,7 @@ def make_downloaded(**overrides) -> DownloadedWork:
     fields = {
         "candidate_id": 7,
         "job_id": 3,
-        "provider": PROVIDER_TELEGRAM,
+        "provider": PROVIDER_TELEGRAM_USER,
         "state": "COMPLETED",
         "title": "Fixture Work",
         "archive_path": "/work/source.zip",

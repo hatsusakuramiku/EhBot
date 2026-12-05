@@ -218,8 +218,11 @@ CONVERSION_STATUS: dict[str, StatusView] = {
 }
 
 #: Download providers, so the interface stops showing raw `EH_TORRENT`.
+#: `TELEGRAM` is retired (R103) and survives only because a historical job still
+#: has to render its own provider: the label says so, and `muted` says it is not
+#: something to act on.
 PROVIDER_STATUS: dict[str, StatusView] = {
-    "TELEGRAM": _view("TELEGRAM", "Telegram 原档", TONE_SUCCESS),
+    "TELEGRAM": _view("TELEGRAM", "Telegram 原档（已停用）", TONE_MUTED),
     "TELEGRAM_USER": _view("TELEGRAM_USER", "Telegram 大文件", TONE_SUCCESS),
     "EH_TORRENT": _view("EH_TORRENT", "EH 种子", TONE_SUCCESS),
     "EXHENTAI": _view("EXHENTAI", "EH 归档", TONE_ACTIVE),

@@ -28,7 +28,12 @@ from app.config import Settings
 from app.db.database import Database
 from tests.ingest_admission import permit_all_message_types
 from app.main import create_app
-from app.review.orchestration import TELEGRAM_FILE_LIMIT
+
+#: Bigger than the Bot API's old 20 MB `getFile` ceiling. R103 removed that route
+#: and the constant that named it, but the size is still the interesting part of
+#: these fixtures: MTProto has no ceiling, and a file no bot could have fetched is
+#: exactly what the user-account route exists for.
+LARGE_ATTACHMENT_BYTES = 60 * 1024 * 1024
 
 
 def make_settings(root: Path) -> Settings:
@@ -646,7 +651,7 @@ def test_the_chat_picker_requires_csrf(tmp_path: Path) -> None:
 
 
 async def seed_oversized_candidate(database: Database, account_id: str | None = None) -> int:
-    """One APPROVED candidate whose only attachment is over the Bot API limit."""
+    """One APPROVED candidate whose only attachment is a large archive."""
     await database.initialize()
     await permit_all_message_types(database)
     await database.configure_telegram_source(
@@ -672,7 +677,7 @@ async def seed_oversized_candidate(database: Database, account_id: str | None = 
                         "file_unique_id": "big-unique",
                         "file_name": "big.zip",
                         "mime_type": "application/zip",
-                        "file_size": TELEGRAM_FILE_LIMIT * 3,
+                        "file_size": LARGE_ATTACHMENT_BYTES,
                     },
                 },
             }

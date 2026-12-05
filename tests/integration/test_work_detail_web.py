@@ -552,6 +552,22 @@ def attach_gallery(database: Database, candidate_id: int) -> None:
         )
 
 
+def grant_eh_account(database: Database) -> None:
+    """Satisfy R103's availability rule for the paid archive source.
+
+    `configured_sources` no longer treats 「the service object exists」 as
+    availability: Archive Download needs an enabled account whose credentials
+    were verified. Only this test needs one, so it is created here rather than in
+    every fixture.
+    """
+    with database._connect() as connection:  # noqa: SLF001
+        connection.execute(
+            "INSERT INTO external_accounts(account_id, kind, label, remote_identity, "
+            "enabled, credential_revision, verified_credential_revision, credentials_ref) "
+            "VALUES('eh-fixture', 'EH', 'fixture', 'fixture-eh', 1, 1, 1, '')"
+        )
+
+
 def test_the_actions_that_spend_or_destroy_ask_first(tmp_path: Path) -> None:
     """EHBot.md 8.8, on the page that offers every action at once.
 
@@ -564,6 +580,7 @@ def test_the_actions_that_spend_or_destroy_ask_first(tmp_path: Path) -> None:
     database = Database(settings.data_path / "ehbot.db")
     candidate_id = asyncio.run(seed_work(database))
     attach_gallery(database, candidate_id)
+    grant_eh_account(database)
 
     with TestClient(create_app(settings)) as client:
         authenticate(client, settings)

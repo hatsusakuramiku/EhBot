@@ -11,6 +11,7 @@ from app.archive.service import ArchiveSettingsService
 from app.conversion.service import ConversionService
 from app.db.database import Database
 from app.downloads.archived import ArchivedWorkService
+from app.downloads.execution import run_sync
 from app.downloads.service import DownloadService
 from tests.integration.test_queue_control import observed
 from tests.integration.test_archive_workflow import seed_downloaded_archive, write_zip
@@ -24,8 +25,13 @@ async def prepare(tmp_path):
     settings = ArchiveSettingsService(db, tmp_path / "data")
     await settings.save_keep_original(True)
     with db.connection() as connection:
-        connection.execute("UPDATE download_jobs SET details_json = ? WHERE id = 1",
-                           (json.dumps({"file_id": "a", "file_name": "new.zip"}),))
+        # The seeded fixture is a historical `TELEGRAM` row, which R103 retires:
+        # it can no longer be restarted, so these tests own a runnable provider
+        # and the idempotency key that `enqueue_exhentai_download` reuses.
+        connection.execute(
+            "UPDATE download_jobs SET provider = 'EXHENTAI', "
+            "idempotency_key = 'exhentai:1', details_json = '{}' WHERE id = 1"
+        )
     return db, old, work_id
 
 
@@ -34,19 +40,31 @@ def packer(db, tmp_path):
 
 
 def downloader(db, tmp_path):
-    class Api:
-        async def get_file(self, file_id):
-            return SimpleNamespace(file_unique_id="opaque-identity", file_path="document/new.zip")
+    """A download worker whose transfer is a local zip write.
 
-        async def download_file(self, remote, destination):
-            write_zip(destination, ("01.jpg", "02.jpg"))
-            return destination.stat().st_size
-
-    async def client():
-        return Api()
-
+    R103 removed the Bot API route, so the fake `get_file`/`download_file` client
+    this helper used to install has no caller. The tests below are about the
+    artifact/pack boundary, not about any provider, so the stub now sits at the
+    provider dispatch and registers a real artifact the way a provider would.
+    """
     service = DownloadService(db, tmp_path / "work")
-    service._telegram_api = client
+
+    async def handle(job):
+        destination = tmp_path / "work" / "downloads" / f"job-{job['job_id']}-new.zip"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        write_zip(destination, ("01.jpg", "02.jpg"))
+        await run_sync(
+            service._record_artifact_sync,
+            job["job_id"],
+            destination,
+            destination.stat().st_size,
+            "opaque-identity",
+        )
+        await run_sync(service._mark_job_completed_sync, job["job_id"])
+        await service._maybe_auto_pack(job["candidate_id"])
+        return None
+
+    service._handle_job_unscoped = handle
     return service
 
 
@@ -211,7 +229,7 @@ async def test_auto_pack_default_is_captured_at_enqueue(tmp_path):
     downloads = downloader(db, tmp_path)
     downloads._auto_pack_enabled = setting
     downloads._auto_pack = pack.dispatch_pending_packs
-    await downloads.enqueue_telegram_download(work_id, {'file_id': 'a', 'file_unique_id': 'a', 'file_name': 'new.zip'}, redownload=True)
+    await downloads.enqueue_exhentai_download(work_id, redownload=True)
     enabled = False
     assert await downloads._process_one()
     assert await pack._process_one()
@@ -282,7 +300,7 @@ async def test_restart_preserves_requested_pack_and_supersedes_unclaimed_followu
     settings = ArchiveSettingsService(db, tmp_path / 'data')
     await settings.save_auto_pack_after_download(True)
     downloads = downloader(db, tmp_path)
-    first = await downloads.enqueue_telegram_download(work_id, {'file_id': 'a', 'file_unique_id': 'a'}, redownload=True)
+    first = await downloads.enqueue_exhentai_download(work_id, redownload=True)
     assert await downloads._process_one()
     await settings.save_auto_pack_after_download(False)
     downloads._queue_control.internal_command(1, 'restart')

@@ -137,26 +137,45 @@
           </small>
         </div>
         <fieldset class="ui-field" style="border: 0; padding: 0; margin: 0">
-          <legend>下载来源优先级</legend>
+          <legend>自动下载优先级</legend>
           <small style="display: block; margin-bottom: var(--s-2)">
-            自动选路按这个顺序尝试；不可用（没有该来源的数据、服务未配置、会话断开）的直接跳过。
-            EH 归档不在其中：它会消耗 GP，始终只在作品详情页手动使用。
+            自动选路按这个顺序尝试；不可用（没有该来源的数据、账号未配置、会话断开）的直接跳过。
+            默认顺序：TG 大文件 → 预览页 → qB 下载 → Eh 原档。
             {%- if not system.download_source_priority_overridden %} 当前为默认值。{% endif %}
           </small>
-          {% for source in download_sources %}
-          <div class="ui-field" style="margin-bottom: var(--s-2)">
-            <label for="sys-source-{{ source.code }}">{{ source.label }}</label>
-            <select class="ui-select" id="sys-source-{{ source.code }}"
-                    name="priority_{{ source.code }}">
-              {% for rank in download_source_ranks %}
-              <option value="{{ rank }}"{% if rank|string == preference_value('system', 'priority_' ~ source.code, source.rank)|string %} selected{% endif %}>
-                第 {{ rank }} 顺位
-              </option>
-              {% endfor %}
-            </select>
-          </div>
-          {% endfor %}
-          <small>每个来源各选一个顺位，不能重复；Bot 只有在收到过消息（附件带有 file_id）时才会被选中。</small>
+          {#- One hidden field, two submit buttons per row. 上移 / 下移 post the
+              whole form with `move=CODE:up|down`, and the server swaps the entry
+              inside the submitted order -- so reordering needs no JavaScript and
+              can travel in the same save as a field edit. -#}
+          {% set order_value = preference_value('system', 'download_source_priority', system.download_source_priority|join(',')) %}
+          <input type="hidden" name="download_source_priority" value="{{ order_value }}">
+          <ol class="ui-priority-list">
+            {% for source in download_sources %}
+            <li class="ui-priority-row">
+              <span class="ui-priority-rank">{{ source.rank }}</span>
+              <span class="ui-priority-label">{{ source.label }}</span>
+              <span class="ui-priority-actions">
+                <button class="ui-btn" data-size="sm" data-variant="ghost" type="submit"
+                        name="move" value="{{ source.code }}:up" formnovalidate
+                        {% if loop.first %}disabled{% endif %}
+                        aria-label="把「{{ source.label }}」上移一位">上移</button>
+                <button class="ui-btn" data-size="sm" data-variant="ghost" type="submit"
+                        name="move" value="{{ source.code }}:down" formnovalidate
+                        {% if loop.last %}disabled{% endif %}
+                        aria-label="把「{{ source.label }}」下移一位">下移</button>
+              </span>
+            </li>
+            {% endfor %}
+          </ol>
+          <label class="ui-checkline" style="margin-top: var(--s-3)">
+            <input type="checkbox" name="exhentai_auto_fallback" value="1"
+                   {% if preference_value('system', 'exhentai_auto_fallback', '1' if system.exhentai_auto_fallback else '') %}checked{% endif %}>
+            允许自动兜底到 Eh 原档（会消耗 GP，默认关闭）
+          </label>
+          <small>
+            关闭时 Eh 原档只在作品详情页手动使用，排在第几位都不会被自动选中。
+            {%- if not system.exhentai_auto_fallback_overridden %} 当前为默认值。{% endif %}
+          </small>
         </fieldset>
         <div class="ui-form-actions">
           <button class="ui-btn" data-variant="primary" type="submit">保存运行参数</button>

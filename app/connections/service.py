@@ -720,24 +720,13 @@ class AccountService:
         raise AccountError("TELEGRAM_SOURCE_UNAVAILABLE", "没有 TG 用户账号能够读取所选消息的附件")
 
     async def resolve_telegram_bot_source(self, attachment: dict, *, eligible_account_ids=None, excluded_account_ids=()) -> dict:
-        """Select a Bot's own saved file_id; never transplant another Bot's id."""
-        observations = await run_sync(self._telegram_observations_sync, attachment, "TG_BOT")
-        if document_id(attachment) is not None:
-            for observed in observations:
-                account_id = observed["account_id"]
-                if (account_id in excluded_account_ids or not observed.get("file_id")
-                        or (eligible_account_ids is not None and account_id not in eligible_account_ids)):
-                    continue
-                try:
-                    async with self.use_account(account_id, kind="TG_BOT"):
-                        return {"account_id": account_id, "download_file_id": observed["file_id"],
-                                "download_file_unique_id": observed["file_unique_id"],
-                                "download_chat_id": observed["chat_id"], "download_message_id": observed["message_id"],
-                                "download_observation_id": observed["observation_id"],
-                                "download_observation_revision": observed["observation_revision"]}
-                except AccountError:
-                    continue
-        raise AccountError("TELEGRAM_SOURCE_UNAVAILABLE", "没有 Bot 账号保存同一附件的可用下载来源")
+        """Removed with the Bot download route (R103).
+
+        The bot no longer fetches files, so there is no second implementation of
+        a Bot's own `file_id` to transplant. Kept as a refusal rather than deleted
+        outright because callers outside this repository may still import it.
+        """
+        raise AccountError("TELEGRAM_SOURCE_UNAVAILABLE", "Telegram 原档下载已停用")
 
     def _telegram_observations_sync(self, attachment: dict, kind: str) -> list[dict]:
         """Read alternative observations linked to the selected source's work."""

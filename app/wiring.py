@@ -55,6 +55,7 @@ from app.connections.runtime import current_account_context
 from app.connections.service import AccountService
 from app.conversion.service import ConversionService
 from app.downloads.archived import ArchivedWorkService
+from app.downloads.availability import eh_account_available
 from app.downloads.service import DownloadService
 from app.downloads.worker import WorkerAlreadyRunning, WorkerSession
 from app.downloads.execution import run_sync
@@ -69,6 +70,7 @@ from app.review.orchestration import ReviewOrchestrator
 from app.secrets import SecretStore
 from app.settings.service import (
     DEFAULT_DOWNLOAD_SOURCE_PRIORITY,
+    DEFAULT_EXHENTAI_AUTO_FALLBACK,
     DEFAULT_TIMEZONE,
     SystemSettingsService,
 )
@@ -119,16 +121,33 @@ def _source_priority(application: FastAPI) -> tuple[str, ...]:
     return tuple(cached)
 
 
-async def _telegram_context(account_service, default_client):
-    """The bot token and the client to send it with.
+def _exhentai_auto_fallback(application: FastAPI) -> bool:
+    """Whether the router may spend GP by itself (R103).
 
-    Read per call rather than captured: the token can be replaced from the 外部连接
-    tab while the process runs, and the send path must pick that up without a
-    restart.
+    Cached beside the order and for the same reason: `route_source` is
+    synchronous. Separate from the order because 「排在第四」 is not 「允许自动花
+    GP」 -- a source can be ranked and still never chosen.
     """
-    context = current_account_context.get()
-    token = context.values.get("bot_token") if context is not None and context.kind == "TG_BOT" else None
-    return token, default_client
+    return bool(
+        getattr(
+            application.state,
+            "exhentai_auto_fallback",
+            DEFAULT_EXHENTAI_AUTO_FALLBACK,
+        )
+    )
+
+
+def _eh_account_available(database) -> bool:
+    """Whether a verified paid account exists, read synchronously per decision.
+
+    A probe rather than a cached flag: an account can be verified or disabled
+    while candidates are already waiting, and the next approval has to see it.
+    The database may not be attached yet while the app object is being built, so
+    a missing handle reads as 「no account」 instead of raising.
+    """
+    if database is None:
+        return False
+    return eh_account_available(database)
 
 
 async def _exhentai_credentials(account_service):
@@ -200,6 +219,7 @@ def seed_state(app: FastAPI, app_settings, database) -> None:
     # Seeded like the timezone above, for the same reason: a routing decision can
     # be made before the lifespan reads the stored order.
     app.state.download_source_priority = DEFAULT_DOWNLOAD_SOURCE_PRIORITY
+    app.state.exhentai_auto_fallback = DEFAULT_EXHENTAI_AUTO_FALLBACK
     app.state.startup_errors = []
     app.state.connection_manager = None
     app.state.download_service = None
@@ -238,13 +258,15 @@ def seed_state(app: FastAPI, app_settings, database) -> None:
             app.state.connection_manager is not None
             and app.state.connection_manager.user_download_available()
         ),
-        # Whether the Bot API may be handed a job. Read per routing decision
-        # like the others: a token revoked an hour ago has to stop new jobs
-        # from being queued at a bot that will only refuse them.
-        telegram_available=lambda: bool(
-            app.state.connection_manager is not None
-            and app.state.connection_manager.telegram_available()
-        ),
+        # Archive Download needs a *paid* account, and that is a credential
+        # fact, not a service fact: `exhentai_service` is constructed on every
+        # start. The probe reads the same `external_accounts` condition the
+        # download pool uses, so the page cannot offer a route the worker would
+        # refuse.
+        exhentai_available=lambda: _eh_account_available(app.state.database),
+        # ... and permission is separate from availability. Read per decision so
+        # turning the switch off stops the next approval spending GP.
+        exhentai_auto_fallback=lambda: _exhentai_auto_fallback(app),
         # The operator's order, read per decision so a save applies to the next
         # approval without a restart.
         download_source_priority=lambda: _source_priority(app),
@@ -413,6 +435,9 @@ def build_lifespan(
             application.state.download_source_priority = (
                 await application.state.system_settings_service.download_source_priority()
             )
+            application.state.exhentai_auto_fallback = bool(
+                await application.state.system_settings_service.exhentai_auto_fallback()
+            )
             admin_auth = await database.get_administrator()
             if admin_auth is None or not admin_auth.password_changed:
                 bootstrap_password = secrets.token_urlsafe(18)
@@ -557,9 +582,6 @@ def build_lifespan(
                 manual_enqueue=lambda candidate_id: enqueue_manual_candidate(candidate_id,
                     database=database, orchestrator=application.state.review_orchestrator,
                     download_service=application.state.download_service),
-                telegram_client_factory=(
-                    lambda: _telegram_context(connection_manager, telegram_client)
-                ),
                 # Handed out by the connection manager because it owns the
                 # session: a second reader of the credential store would be a
                 # second place that has to know how the api pair is encoded.
@@ -602,7 +624,6 @@ def build_lifespan(
                 sync_metadata=(lambda: application.state.archived_work_service.process_metadata_syncs()),
                 account_scope=connection_manager.use_kind,
                 telegram_user_source=connection_manager.resolve_telegram_user_source,
-                telegram_bot_source=connection_manager.resolve_telegram_bot_source,
                 exhentai_source=DownloadAccountPool(connection_manager).select,
                 # Auto-pack a finished download into a CBZ. The idempotent
                 # conversion insert makes the torrent route's own auto-pack a

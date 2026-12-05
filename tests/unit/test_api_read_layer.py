@@ -10,10 +10,10 @@ import pytest
 
 from app.api.candidates import CANDIDATE_SORTS, CANDIDATE_TABS
 from app.db.database import CANDIDATE_COUNT_KEYS, Database, _escape_like
+from app.downloads.models import AUTO_DOWNLOAD_PROVIDERS
 from app.review.orchestration import (
     ReviewOrchestrator,
     RoutedSource,
-    TELEGRAM_FILE_LIMIT,
 )
 
 
@@ -202,10 +202,11 @@ class TestTabVocabulary:
 
 
 class FakeCandidate:
-    def __init__(self, messages=(), torrent_hash=None, preview_url=None):
+    def __init__(self, messages=(), torrent_hash=None, preview_url=None, ex_gid=None):
         self.messages = messages
         self.torrent_hash = torrent_hash
         self.preview_url = preview_url
+        self.ex_gid = ex_gid
 
 
 class FakeMessage:
@@ -218,7 +219,8 @@ def make_orchestrator(
     torrent=True,
     telegraph=True,
     telegram_user=False,
-    telegram=True,
+    exhentai=False,
+    exhentai_auto=False,
     priority=None,
 ) -> ReviewOrchestrator:
     return ReviewOrchestrator(
@@ -227,7 +229,8 @@ def make_orchestrator(
         torrent_available=lambda: torrent,
         telegraph_available=lambda: telegraph,
         telegram_user_available=lambda: telegram_user,
-        telegram_available=lambda: telegram,
+        exhentai_available=lambda: exhentai,
+        exhentai_auto_fallback=lambda: exhentai_auto,
         download_source_priority=(
             (lambda: tuple(priority)) if priority is not None else None
         ),
@@ -235,76 +238,58 @@ def make_orchestrator(
 
 
 class TestSourceRouting:
-    def test_a_fitting_telegram_archive_wins(self) -> None:
-        candidate = FakeCandidate(
-            messages=(
-                FakeMessage([{"type": "archive", "file_id": "bot-file", "size_bytes": 1024}]),
-            ),
-            torrent_hash="abc",
+    def test_the_default_order_is_the_migration_default(self) -> None:
+        # R103: the Bot API route is gone, so `TELEGRAM` is no longer in this
+        # list at all, and Archive Download sits last -- ranked, but not yet
+        # permitted (see the `exhentai_auto_fallback` tests below).
+        assert AUTO_DOWNLOAD_PROVIDERS == (
+            "TELEGRAM_USER",
+            "TELEGRAPH",
+            "EH_TORRENT",
+            "EXHENTAI",
         )
-        routed = make_orchestrator().route_source(candidate)
 
-        # Original quality and free, so it outranks the torrent.
-        assert routed.provider == "TELEGRAM"
-        assert routed.attachment is not None
-
-    def test_an_oversized_attachment_falls_through_to_the_torrent(self) -> None:
+    def test_a_logged_in_account_takes_the_archive_it_can_fetch(self) -> None:
         candidate = FakeCandidate(
             messages=(
                 FakeMessage(
-                    [
-                        {
-                            "type": "archive",
-                            "file_id": "bot-file",
-                            "size_bytes": TELEGRAM_FILE_LIMIT + 1,
-                        }
-                    ]
+                    [{"type": "archive", "file_id": "bot-file", "size_bytes": 1024}]
                 ),
-            ),
-            torrent_hash="abc",
-        )
-        routed = make_orchestrator().route_source(candidate)
-
-        # getFile would refuse it permanently, so routing must not pick it.
-        assert routed.provider == "EH_TORRENT"
-
-    def test_an_oversized_attachment_prefers_the_user_account_over_the_torrent(
-        self,
-    ) -> None:
-        candidate = FakeCandidate(
-            messages=(
-                FakeMessage(
-                    [
-                        {
-                            "type": "archive",
-                            "file_id": "bot-file",
-                            "size_bytes": TELEGRAM_FILE_LIMIT + 1,
-                        }
-                    ]
-                ),
-            ),
-            torrent_hash="abc",
-            preview_url="http://x",
+            )
         )
         routed = make_orchestrator(telegram_user=True).route_source(candidate)
 
-        # The bytes were always in the channel; only the Bot API protocol could
-        # not carry them. Fetching them directly beats a swarm that may have no
-        # seeders and a preview page that is a 1280 px re-encode.
+        # The default order puts the account first: it fetches the uploader's
+        # own file with no ceiling, and「上传者发的那个文件」is the same bytes
+        # whichever protocol carries them.
         assert routed.provider == "TELEGRAM_USER"
         assert routed.attachment is not None
+
+    def test_the_user_account_has_no_size_ceiling(self) -> None:
+        """The 20 MB ceiling died with the Bot API route it belonged to."""
+        candidate = FakeCandidate(
+            messages=(
+                FakeMessage(
+                    [
+                        {
+                            "type": "archive",
+                            "file_id": "bot-file",
+                            "size_bytes": 100 * 1024 * 1024,
+                        }
+                    ]
+                ),
+            ),
+            torrent_hash="abc",
+        )
+        routed = make_orchestrator(telegram_user=True).route_source(candidate)
+
+        assert routed.provider == "TELEGRAM_USER"
 
     def test_the_user_account_is_not_used_when_it_is_not_logged_in(self) -> None:
         candidate = FakeCandidate(
             messages=(
                 FakeMessage(
-                    [
-                        {
-                            "type": "archive",
-                            "file_id": "bot-file",
-                            "size_bytes": TELEGRAM_FILE_LIMIT + 1,
-                        }
-                    ]
+                    [{"type": "archive", "file_id": "bot-file", "size_bytes": 1024}]
                 ),
             ),
             torrent_hash="abc",
@@ -315,97 +300,58 @@ class TestSourceRouting:
         # deployment before the operator logs in.
         assert routed.provider == "EH_TORRENT"
 
-    def test_a_logged_in_account_takes_the_archive_it_can_fetch(self) -> None:
-        candidate = FakeCandidate(
-            messages=(
-                FakeMessage(
-                    [
-                        {
-                            "type": "archive",
-                            "file_id": "bot-file",
-                            "size_bytes": 1024,
-                        }
-                    ]
-                ),
-            )
-        )
-        routed = make_orchestrator(telegram_user=True).route_source(candidate)
+    def test_the_preview_page_is_the_new_second_in_line(self) -> None:
+        """The slot the bot used to hold.
 
-        # The default order puts the account first: it fetches the uploader's
-        # own file with no ceiling, and「上传者发的那个文件」is the same bytes
-        # whichever protocol carries them.
-        assert routed.provider == "TELEGRAM_USER"
+        With no account logged in, a book that has a preview page and a torrent
+        takes the preview page: `TELEGRAPH` now sits second in the default order,
+        ahead of `EH_TORRENT`.
+        """
+        candidate = FakeCandidate(
+            messages=(FakeMessage([{"type": "archive", "size_bytes": 1024}]),),
+            torrent_hash="abc",
+            preview_url="http://x",
+        )
+        routed = make_orchestrator(telegram_user=False).route_source(candidate)
+
+        assert routed.provider == "TELEGRAPH"
 
     def test_the_operator_order_decides_which_source_wins(self) -> None:
         candidate = FakeCandidate(
             messages=(
                 FakeMessage(
-                    [
-                        {
-                            "type": "archive",
-                            "file_id": "bot-file",
-                            "size_bytes": 1024,
-                        }
-                    ]
-                ),
-            )
-        )
-        routed = make_orchestrator(
-            telegram_user=True, priority=["TELEGRAM", "TELEGRAM_USER"]
-        ).route_source(candidate)
-
-        # Both can serve it; the page's order is what picks between them.
-        assert routed.provider == "TELEGRAM"
-
-    def test_a_bot_in_error_state_falls_through_to_the_account(self) -> None:
-        candidate = FakeCandidate(
-            messages=(
-                FakeMessage(
-                    [
-                        {
-                            "type": "archive",
-                            "file_id": "bot-file",
-                            "size_bytes": 1024,
-                        }
-                    ]
-                ),
-            )
-        )
-        routed = make_orchestrator(
-            telegram=False, telegram_user=True
-        ).route_source(candidate)
-
-        # A token the API is refusing must not be handed a job it can only fail;
-        # the account fetches the same message.
-        assert routed.provider == "TELEGRAM_USER"
-
-    def test_an_attachment_without_a_bot_file_id_never_uses_the_bot(self) -> None:
-        candidate = FakeCandidate(
-            messages=(
-                FakeMessage(
-                    [{"type": "archive", "file_id": "", "size_bytes": 1024}]
+                    [{"type": "archive", "file_id": "bot-file", "size_bytes": 1024}]
                 ),
             ),
             torrent_hash="abc",
         )
-        routed = make_orchestrator(telegram_user=False).route_source(candidate)
+        routed = make_orchestrator(
+            telegram_user=True, priority=["EH_TORRENT", "TELEGRAM_USER"]
+        ).route_source(candidate)
 
-        # Only the Bot API mints file ids, so an attachment ingested over
-        # MTProto is not something the bot route can fetch -- even though it is
-        # small enough.
+        # Both can serve it; the page's order is what picks between them.
         assert routed.provider == "EH_TORRENT"
 
-    def test_a_file_exactly_at_the_limit_still_uses_telegram(self) -> None:
+    def test_a_priority_of_the_retired_provider_routes_nothing(self) -> None:
+        """A stored order that still names `TELEGRAM` must not crash the router.
+
+        Migration 042 rewrites the stored order, but the router is also asked
+        before the settings are read, and the safe answer to a provider that no
+        longer has a branch is to skip it.
+        """
         candidate = FakeCandidate(
             messages=(
                 FakeMessage(
-                    [{"type": "archive", "file_id": "bot-file", "size_bytes": TELEGRAM_FILE_LIMIT}]
+                    [{"type": "archive", "file_id": "bot-file", "size_bytes": 1024}]
                 ),
-            )
+            ),
+            torrent_hash="abc",
         )
-        routed = make_orchestrator().route_source(candidate)
+        routed = make_orchestrator(
+            priority=["TELEGRAM"]
+        ).route_source(candidate)
 
-        assert routed.provider == "TELEGRAM"
+        assert routed.provider is None
 
     def test_the_torrent_is_skipped_when_no_client_is_configured(self) -> None:
         candidate = FakeCandidate(torrent_hash="abc", preview_url="http://x")
@@ -427,21 +373,51 @@ class TestSourceRouting:
 
         assert routed.provider == "EH_TORRENT"
 
-    def test_exhentai_is_never_routed_automatically(self) -> None:
-        # Archive Download spends GP, so it stays an explicit operator choice.
-        candidates = [
-            FakeCandidate(),
-            FakeCandidate(torrent_hash="abc"),
-            FakeCandidate(preview_url="http://x"),
-        ]
-        providers = {
-            make_orchestrator().route_source(c).provider for c in candidates
-        }
+    def test_exhentai_is_skipped_while_the_fallback_switch_is_off(self) -> None:
+        """Ranked last is not permission to spend GP (R103)."""
+        candidate = FakeCandidate(ex_gid=1234)
+        routed = make_orchestrator(exhentai=True, exhentai_auto=False).route_source(
+            candidate
+        )
 
-        assert "EXHENTAI" not in providers
+        assert routed.provider is None
+
+    def test_exhentai_is_taken_once_the_operator_enables_the_fallback(self) -> None:
+        candidate = FakeCandidate(ex_gid=1234)
+        routed = make_orchestrator(exhentai=True, exhentai_auto=True).route_source(
+            candidate
+        )
+
+        assert routed.provider == "EXHENTAI"
+
+    def test_the_fallback_switch_alone_does_not_spend_gp(self) -> None:
+        """Permission without a verified account would only fail in the worker."""
+        candidate = FakeCandidate(ex_gid=1234)
+        routed = make_orchestrator(exhentai=False, exhentai_auto=True).route_source(
+            candidate
+        )
+
+        assert routed.provider is None
+
+    def test_the_fallback_needs_a_gallery_to_download_from(self) -> None:
+        candidate = FakeCandidate(ex_gid=None)
+        routed = make_orchestrator(exhentai=True, exhentai_auto=True).route_source(
+            candidate
+        )
+
+        assert routed.provider is None
+
+    def test_exhentai_is_last_even_when_it_is_permitted(self) -> None:
+        # A free original-quality source must win over one that spends GP.
+        candidate = FakeCandidate(torrent_hash="abc", ex_gid=1234)
+        routed = make_orchestrator(
+            torrent=True, exhentai=True, exhentai_auto=True
+        ).route_source(candidate)
+
+        assert routed.provider == "EH_TORRENT"
 
 
 class TestRoutedSource:
     def test_is_downloadable_reflects_the_provider(self) -> None:
-        assert RoutedSource("TELEGRAM").is_downloadable
+        assert RoutedSource("TELEGRAM_USER").is_downloadable
         assert not RoutedSource(None).is_downloadable

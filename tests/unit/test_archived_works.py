@@ -28,6 +28,7 @@ from app.downloads.models import (
     DOWNLOAD_STATE_PENDING,
     PROVIDER_CONVERSION,
     PROVIDER_TELEGRAM,
+    PROVIDER_TELEGRAM_USER,
 )
 
 
@@ -84,7 +85,7 @@ class Fixture:
         candidate_id: int,
         *,
         state: str = DOWNLOAD_STATE_COMPLETED,
-        provider: str = PROVIDER_TELEGRAM,
+        provider: str = PROVIDER_TELEGRAM_USER,
         key: str | None = None,
     ) -> int:
         with self.database._connect() as connection:  # noqa: SLF001
@@ -399,6 +400,23 @@ class TestRedownload:
         # content, so it drops off the page until the download lands.
         works, total = asyncio.run(fixture.database.list_downloaded_works())
         assert (works, total) == ([], 0)
+
+    def test_a_historical_bot_job_cannot_be_redownloaded(
+        self, fixture: Fixture
+    ) -> None:
+        """R103 retired the Bot API route, so its rows cannot be restarted.
+
+        The archive is still listed and still removable -- only the fetch is
+        gone, and saying so is better than queueing a job no worker may claim.
+        """
+        candidate_id = fixture.candidate()
+        job_id = fixture.job(candidate_id, provider=PROVIDER_TELEGRAM)
+        fixture.artifact(job_id, kind="ARCHIVE", path=fixture.work / "source.zip")
+
+        with pytest.raises(ArchivedWorkError) as raised:
+            asyncio.run(fixture.service.redownload_work(candidate_id))
+
+        assert raised.value.code == "JOB_PROVIDER_RETIRED"
 
 
 class TestExplicitArchivePath:
