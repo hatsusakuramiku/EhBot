@@ -304,8 +304,11 @@ class TorrentService:
         finally:
             current_execution.reset(token)
 
-    async def start(self) -> None:
+    async def start(self, *, supervisor=None) -> None:
         if self._poller_task is not None:
+            return
+        if supervisor is not None:
+            self._poller_task = supervisor.spawn("torrent-poller", self._run_poller)
             return
         self._poller_task = asyncio.create_task(
             self._run_poller(), name="torrent-poller"

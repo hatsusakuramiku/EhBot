@@ -57,6 +57,7 @@ from app.conversion.service import ConversionService
 from app.downloads.archived import ArchivedWorkService
 from app.downloads.availability import eh_account_available
 from app.downloads.retention import purge_old_records
+from app.runtime.supervisor import Supervisor
 from app.downloads.service import DownloadService
 from app.downloads.worker import WorkerAlreadyRunning, WorkerSession
 from app.downloads.execution import run_sync
@@ -389,7 +390,8 @@ def build_lifespan(
             if ai_client is not None:
                 await ai_client.aclose()
             if worker_session is not None:
-                await worker_session.stop()
+                await supervisor.stop()
+            await worker_session.stop()
 
         try:
             for path in (
@@ -401,6 +403,11 @@ def build_lifespan(
             worker_session = WorkerSession(database)
             await run_sync(worker_session._acquire)
             await database.initialize()
+            # R111: one registry owns the process-level loops from here on. It
+            # is created before the first service starts so every `start()`
+            # below can hand its loops over instead of spawning them itself.
+            supervisor = Supervisor()
+            application.state.supervisor = supervisor
             await worker_session.start()
             # One-time repair of the titles written before R62, when the
             # message parser still guessed one from a caption's first line (see
@@ -494,7 +501,7 @@ def build_lifespan(
                 process_queue_operations=lambda: application.state.download_service.process_operations(),
             )
             application.state.connection_manager = connection_manager
-            await connection_manager.start()
+            await connection_manager.start(supervisor=supervisor)
             archive_settings_service = ArchiveSettingsService(
                 database,
                 app_settings.data_path,
@@ -763,7 +770,7 @@ def build_lifespan(
                 ),
             )
             application.state.conversion_service = conversion_service
-            await conversion_service.start()
+            await conversion_service.start(supervisor=supervisor)
             # Built after the conversion service because re-download can chain
             # into packaging, and it takes that entry point rather than
             # importing it: the two services are constructed here in dependency
@@ -828,7 +835,7 @@ def build_lifespan(
                     )
                 ),
             )
-            await application.state.metadata_scrape_worker.start()
+            await application.state.metadata_scrape_worker.start(supervisor=supervisor)
             if app_settings.thumbnails_enabled:
                 # Covers come from the same image hosts the preview fetcher
                 # talks to, so this client carries no cookie either: a cover is
@@ -850,7 +857,7 @@ def build_lifespan(
                     thumbnail_client,
                     image_url_checker=checker,
                 )
-            await download_service.start()
+            await download_service.start(supervisor=supervisor)
             # Started after the download service because an approval enqueues a
             # job, and a sweep that fired before the worker existed would leave
             # the queue holding rows nothing was claiming yet.
@@ -868,12 +875,12 @@ def build_lifespan(
                 ),
                 notify=lambda **data: application.state.event_bus.publish(EVENT_CANDIDATE, **data),
             )
-            await application.state.auto_approval_sweeper.start()
+            await application.state.auto_approval_sweeper.start(supervisor=supervisor)
             if application.state.torrent_service is not None:
                 # Parked jobs are read from the database each pass, so this
                 # also re-attaches to whatever the client kept working on
                 # while EhBot was down.
-                await application.state.torrent_service.start()
+                await application.state.torrent_service.start(supervisor=supervisor)
         except WorkerAlreadyRunning:
             raise
         except (OSError, ValueError, sqlite3.Error) as exc:

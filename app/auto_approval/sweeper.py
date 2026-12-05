@@ -101,8 +101,11 @@ class AutoApprovalSweeper:
         """Promptly reconcile durable ingestion intents; no work lives in this event."""
         self._wake.set()
 
-    async def start(self) -> None:
+    async def start(self, *, supervisor=None) -> None:
         if self._task is not None:
+            return
+        if supervisor is not None:
+            self._task = supervisor.spawn("auto-approval-sweeper", self._run)
             return
         self._task = asyncio.create_task(
             self._run(), name="auto-approval-sweeper"

@@ -968,10 +968,13 @@ class ConversionService:
                 count += 1
         return count
 
-    async def start(self) -> None:
+    async def start(self, *, supervisor=None) -> None:
         if self._worker_task is not None:
             return
         await self.reclaim_running_jobs()
+        if supervisor is not None:
+            self._worker_task = supervisor.spawn("conversion-worker", self._run_worker)
+            return
         self._worker_task = asyncio.create_task(
             self._run_worker(), name="conversion-worker"
         )

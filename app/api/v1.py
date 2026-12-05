@@ -21,6 +21,7 @@ from app.api.candidates import router as candidates_router
 from app.api.downloaded import router as downloaded_router
 from app.api.events import EventBus
 from app.api.logs import router as logs_router
+from app.api.runtime import router as runtime_router
 from app.api.ingestion import router as ingestion_router
 from app.api.settings import router as settings_router
 from app.api.summary import router as summary_router
@@ -54,6 +55,7 @@ router.include_router(activity_router)
 router.include_router(downloaded_router)
 router.include_router(settings_router)
 router.include_router(logs_router)
+router.include_router(runtime_router)
 router.include_router(thumbnails_router)
 router.include_router(actions_router)
 

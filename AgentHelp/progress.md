@@ -8140,3 +8140,20 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 
 **What this changes about the earlier evidence.** The per-phase `DOCKER_EXIT=0` lines in R102–R109 mean 「the tests pass on Linux」 and nothing more. They never proved the image boots, the migrations apply on a fresh volume, the static headers behave, or shutdown is clean; only the run above does. The R105 entry's claim that 「every link carries `?v=<hash>`」 was false in the image from the moment it was written until this fix, and the R110 claim that the full suite was green was wrong until the repairs landed.
 **Full suite after the repairs (same day, Linux container):** `pytest tests -q` in `python:3.12-slim-bookworm` over the committed tree -- all collected cases reached 100% with no failure and no error, `DOCKER_EXIT=0`. The run took ~55 minutes, most of it argon2 password hashing (179 `create_app` sites log in). This is the completion evidence the earlier per-phase lines could not give: R102–R110 plus the fixup are green as a whole, on Linux, from a clean checkout of the committed tree.
+## R111 — 后台循环收编：一个注册表与 `/api/v1/runtime`（0.3.0rc14 / schema047，2026-12-06）
+
+**Scope.** R110 未完成清单第一项。七个进程级后台循环此前各自 `asyncio.create_task`，各自决定异常怎么办：三个记日志继续、一个把异常抛到 task 边界静默死掉、没有一个能从进程外面问出「还活着吗」。
+
+**Supervisor.** `app/runtime/supervisor.py` 不重写循环体，只接管所有权：服务把协程工厂交给 `spawn(name, factory)`，拿回一个 `asyncio.Task`（所以各服务原来的 `stop()` 照旧取消自己启动的东西）。它提供三件以前没有的事：
+
+* 崩溃只记一次带 job 名的日志，然后按 `1/2/5/15/30/60` 秒退避重启，而不是让循环就此死掉；
+* 主动取消记为 `stopped`，启动失败记为 `backoff`，工厂自己返回记为 `exited` —— 三种结局不再混成「任务结束了」；
+* `GET /api/v1/runtime` 报告每个 job 的状态、启动次数、失败次数、最后一次错误、已运行秒数与距下次重试的秒数。
+
+**收编范围（七个）**：`download-worker`、`queue-operations`、`conversion-worker`、`metadata-scrape-worker`、`auto-approval-sweeper`、`torrent-poller`、`account-operations`。每个 `start()` 多一个 `supervisor=None` 关键字参数：生产由 wiring 传入，测试不传就仍走原来的 `create_task`，所以既有用例的行为没有变。**没有收编**：`telegram-candidate-ingest`（它本来就按需自愈，ingest 通知时重建）与各账号的监听循环（生命周期绑定在账号上，不是进程级）。
+
+**Wiring.** lifespan 在 `database.initialize()` 之后、任何服务启动之前创建 Supervisor 并挂到 `app.state.supervisor`；关机时在 `worker_session.stop()` 之前调 `supervisor.stop()` 作为兜底（各服务已经取消了自己的任务，这一步只收尾残留）。
+
+**Tests.** `tests/integration/test_runtime_supervisor.py`：崩溃按退避重启且状态是 `backoff`、`last_error` 带异常类型；主动取消记 `stopped` 且失败数为 0；工厂返回记 `exited` 且不重启；真实应用的 `/api/v1/runtime` 列出全部七个 job 且字段齐备；未登录 401。**5 条通过。**
+
+**Verification.** 定向批次覆盖 API、队列、下载、会话、自动审批、种子、连接、产物与守卫测试。版本保持 `0.3.0rc14`，schema 不变（本阶段没有迁移），不推送、不打 tag。

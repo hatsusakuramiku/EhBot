@@ -328,7 +328,7 @@ class AccountService:
                 self._notify()
             await asyncio.sleep(1)
 
-    async def start(self):
+    async def start(self, *, supervisor=None):
         await self.registry.import_legacy()
         accounts = await self.registry.list_accounts()
         for account in accounts:
@@ -350,7 +350,7 @@ class AccountService:
                 if exc.code in {'TELEGRAM_RATE_LIMITED', 'TELEGRAM_USER_RATE_LIMITED'}:
                     self._cooling_restarts[account['account_id']] = monotonic() + max(1, exc.retry_after or 60)
                 continue
-        self._operation_task = asyncio.create_task(self._run_operations(), name="account-operations")
+        self._operation_task = (supervisor.spawn("account-operations", self._run_operations) if supervisor is not None else asyncio.create_task(self._run_operations(), name="account-operations"))
 
     async def _resume_cooling_accounts(self):
         """Retry requested startup activation after the persisted wait expires."""

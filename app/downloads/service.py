@@ -753,12 +753,20 @@ class DownloadService:
             return {}
         return parsed if isinstance(parsed, dict) else {}
 
-    async def start(self) -> None:
+    async def start(self, *, supervisor=None) -> None:
         if self._worker_task is not None:
             return
         # Before the worker takes anything new, give back what a previous
         # process was holding when it died. See `reclaim_expired_leases`.
         await self.reclaim_expired_leases()
+        # R111: a supervisor takes ownership when one is supplied; otherwise the
+        # service keeps spawning its own tasks, which is what every test does.
+        if supervisor is not None:
+            self._worker_task = supervisor.spawn("download-worker", self._run_worker)
+            self._operation_task = supervisor.spawn(
+                "queue-operations", self._run_operations
+            )
+            return
         self._worker_task = asyncio.create_task(
             self._run_worker(), name="download-worker"
         )
