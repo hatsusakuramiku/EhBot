@@ -8172,3 +8172,19 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 **顺带修掉的一个自伤.** R111 之后的那次测试提速（`3759ddd`）给 `Database.initialize` 加了 `self.initialized` 提前返回，结果 `test_database.py` 里两条「删掉 `schema_migrations` 一行再 initialize，验证升级路径」的用例被静默跳过迁移而失败。本批回归抓到了它：提前返回已删除，并留注释说明为什么不能加。
 
 **Verification.** 队列相关十文件批次（公平、预算、控制、下载、监督、可观测、并发、会话、页数确认、数据库）全绿；单测 1308 条 0 失败 35.2 秒。版本保持 `0.3.0rc14`，schema `048`，不推送、不打 tag。
+## R113 — 移除重试与无种子超时（0.3.0rc14 / schema049，2026-12-06）
+
+**Scope.** R110 未完成清单第五项。两个「有进无出」的状态：删文件失败的移除永远停在 PENDING，`WAITING_TORRENT` 里的死哈希没有期限。
+
+**移除重试（迁移 049）。** `queue_removals.status` 原来只有 `PENDING/COMPLETED`，`process_removals` 每次失败只写 `failed_json` 就把状态留在 PENDING——于是守卫（`status = 'PENDING'` 的四处查询）一直认为「移除进行中」，作品既不能重新加入也不能彻底删除，只能改库。现在：
+
+* 表重建，状态加 `FAILED`，新增 `attempts` / `next_retry_at` / `last_error`，并补 `(status, next_retry_at)` 索引；
+* 一次失败 = 一次尝试：计数、写 `last_error`、按 `60/300/1800/7200/21600` 秒退避；第 5 次失败记 `FAILED`，从「进行中」的判定里消失；
+* `POST /api/v1/queue/removals/{removal_id}/retry` 把 FAILED 放回队列（保留尝试次数，只清退避），因为可修的往往是文件锁本身；
+* 表重建要处理依赖它的 1 个视图和 3 个触发器：SQLite 会立刻校验它们，第一次尝试因此报 `no such table: main.queue_removals`——现在先 drop、重建表、再按迁移 029 的原文重建视图与触发器。
+
+**无种子超时。** `WAITING_TORRENT` 原本无限等待，`attention_reason` 只会提示「停滞」。现在 `poll_once` 开头跑一次到期检查：超过 `TORRENT_WAIT_DEADLINE_HOURS`（默认 168，环境变量可改，0 关闭）的任务记 `FAILED / TORRENT_EXPIRED`，关闭未结束的 attempt、清远端句柄、候选退回 `APPROVED` 并递增任务版本，操作员可以立刻换别的来源。
+
+**Tests.** `tests/integration/test_removal_and_torrent_deadline.py`：失败一次后有退避且不重试；第 5 次进 FAILED 且不再有下次重试；操作员可以把 FAILED 放回；超过期限的种子任务失败并释放候选；未到期的不动；环境变量 0 / 非法值的行为。另把 `test_running_removal` 里「重启后立刻重试」的断言改成「重启后先不重试、退避到期后再完成」——这正是新契约。**6 条新用例 + 一条既有用例更新，共 18 条相关用例通过。**
+
+**Verification.** 十一文件回归批次（移除、产物迁移、种子、已下载、数据库、API、路由守卫、队列控制、下载、活动页）全绿。版本保持 `0.3.0rc14`，schema `049`，不推送、不打 tag。**未做**：已下载页面上的「重试移除」按钮（API 已可用，页面入口留待 UI 阶段）。

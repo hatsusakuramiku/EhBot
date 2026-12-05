@@ -181,6 +181,25 @@ async def get_queue_metrics(request: Request) -> dict:
     return await deps.download_service(request).queue_statistics()
 
 
+@router.post("/queue/removals/{removal_id}/retry")
+async def retry_removal(request: Request, removal_id: str) -> dict:
+    """Put a removal that gave up back in the queue (R113).
+
+    Without this, a removal that hit its attempt budget stayed FAILED for ever
+    and the only escape was a database edit: the files are exactly the thing an
+    operator can fix (close the reader, remount the volume) before pressing it.
+    """
+    await deps.require_csrf(request)
+    await deps.require_session(request)
+    try:
+        return await deps.archived_work_service(request).retry_removal(removal_id)
+    except Exception as exc:  # noqa: BLE001 - mapped to the API's own error type
+        code = getattr(exc, "code", "")
+        if code == "REMOVAL_NOT_FOUND":
+            raise ApiError(code, getattr(exc, "public_message", ""), status_code=404) from exc
+        raise
+
+
 @router.get("/tasks/{task_id}")
 async def get_task(request: Request, task_id: str) -> dict:
     """Read a durable task and its attempts even after the legacy row changes."""

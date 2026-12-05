@@ -72,6 +72,13 @@ from app.downloads.models import (
 
 logger = logging.getLogger(__name__)
 
+#: How often a removal may fail before it is recorded FAILED (R113). Five
+#: attempts over roughly ten hours covers a file that is briefly open (a reader,
+#: an antivirus scan, a volume that is still mounting) and still ends in a
+#: state an operator can see and act on.
+REMOVAL_MAX_ATTEMPTS = 5
+REMOVAL_BACKOFF_SECONDS: tuple[int, ...] = (60, 300, 1800, 7200, 21600)
+
 
 class ArchivedWorkError(ValueError):
     """An action refused, with a message the operator is meant to read."""
@@ -814,16 +821,27 @@ class ArchivedWorkService:
                     **({"removed_candidate": 1} if purge else {})}
 
     async def process_removals(self) -> int:
-        """Resume persisted manifests only after every producer stop is confirmed."""
+        """Resume persisted manifests only after every producer stop is confirmed.
+
+        R113: a pass that leaves files behind is now an *attempt* -- counted,
+        backed off and, after the fifth failure, terminal. Before this the row
+        stayed PENDING for ever: `failed_json` was overwritten each pass, every
+        guard that asks 「is a removal in progress」 kept saying yes, and the work
+        could not be re-added while one locked file on another volume refused to
+        go. The backoff schedule is the same shape the收尾 operations use.
+        """
         async with self._removal_lock:
             with self._database.connection() as connection:
                 rows = connection.execute(
-                    "SELECT removal_id, candidate_id, delete_files, purge_candidate, targets_json, directories_json, audit_id FROM queue_removals r "
-                    "WHERE status = 'PENDING' AND NOT EXISTS(SELECT 1 FROM queue_operations o "
+                    "SELECT removal_id, candidate_id, delete_files, purge_candidate, "
+                    "targets_json, directories_json, audit_id, attempts FROM queue_removals r "
+                    "WHERE status = 'PENDING' "
+                    "AND (next_retry_at IS NULL OR next_retry_at <= CURRENT_TIMESTAMP) "
+                    "AND NOT EXISTS(SELECT 1 FROM queue_operations o "
                     "WHERE json_extract(o.params_json, '$.removal_id') = r.removal_id "
                     "AND o.status <> 'COMPLETED') ORDER BY created_at, removal_id",
                 ).fetchall()
-            for removal_id, candidate_id, delete_files, purge_candidate, targets_json, directories_json, audit_id in rows:
+            for removal_id, candidate_id, delete_files, purge_candidate, targets_json, directories_json, audit_id, attempts in rows:
                 deleted, failed = ([], [])
                 if delete_files:
                     deleted, failed = await self._delete_targets(json.loads(targets_json))
@@ -831,13 +849,35 @@ class ArchivedWorkService:
                 leftovers, refused = await self._delete_directories(json.loads(directories_json), retained)
                 deleted = list(dict.fromkeys(deleted + leftovers))
                 failed = list(dict.fromkeys(failed + refused))
+                attempt = int(attempts or 0) + 1
+                exhausted = bool(failed) and attempt >= REMOVAL_MAX_ATTEMPTS
                 with self._database.connection() as connection:
                     connection.execute("BEGIN IMMEDIATE")
-                    connection.execute(
-                        "UPDATE queue_removals SET status = ?, deleted_json = ?, failed_json = ?, "
-                        "updated_at = CURRENT_TIMESTAMP WHERE removal_id = ?",
-                        ("PENDING" if failed else "COMPLETED", json.dumps(deleted), json.dumps(failed), removal_id),
-                    )
+                    if failed:
+                        connection.execute(
+                            "UPDATE queue_removals SET status = ?, attempts = ?, "
+                            "next_retry_at = CASE WHEN ? THEN NULL ELSE datetime('now', ?) END, "
+                            "last_error = ?, deleted_json = ?, failed_json = ?, "
+                            "updated_at = CURRENT_TIMESTAMP WHERE removal_id = ?",
+                            (
+                                "FAILED" if exhausted else "PENDING",
+                                attempt,
+                                1 if exhausted else 0,
+                                f"+{REMOVAL_BACKOFF_SECONDS[min(attempt - 1, len(REMOVAL_BACKOFF_SECONDS) - 1)]} seconds",
+                                f"{len(failed)} 个目标未能删除",
+                                json.dumps(deleted),
+                                json.dumps(failed),
+                                removal_id,
+                            ),
+                        )
+                    else:
+                        connection.execute(
+                            "UPDATE queue_removals SET status = 'COMPLETED', attempts = ?, "
+                            "next_retry_at = NULL, last_error = NULL, "
+                            "deleted_json = ?, failed_json = '[]', "
+                            "updated_at = CURRENT_TIMESTAMP WHERE removal_id = ?",
+                            (attempt, json.dumps(deleted), removal_id),
+                        )
                     if delete_files and not failed:
                         connection.execute("UPDATE removed_works SET deleted_files = 1 WHERE id = ?", (audit_id,))
                         # A re-added candidate may have a new pin: only clear the
@@ -849,9 +889,39 @@ class ArchivedWorkService:
                                 (candidate_id, str(Path(raw).relative_to(root)).replace("\\", "/")
                                  if Path(raw).is_relative_to(root) else ""),
                             )
+                if exhausted:
+                    logging.getLogger(__name__).warning(
+                        "removal_gave_up removal=%s candidate=%s attempts=%d",
+                        removal_id,
+                        candidate_id,
+                        attempt,
+                        extra={"error_code": "REMOVAL_ABANDONED"},
+                    )
                 if self._notify is not None:
                     self._notify(candidate_id)
             return len(rows)
+
+    async def retry_removal(self, removal_id: str) -> dict:
+        """Let an operator put a FAILED removal back in the queue (R113).
+
+        The attempt counter is kept -- a manual retry is a decision, not a reset
+        of history -- but the backoff and the terminal state are cleared so the
+        next pass tries again immediately.
+        """
+        with self._database.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT status FROM queue_removals WHERE removal_id = ?",
+                (removal_id,),
+            ).fetchone()
+            if row is None:
+                raise ArchivedWorkError("REMOVAL_NOT_FOUND", "未找到该移除记录")
+            connection.execute(
+                "UPDATE queue_removals SET status = 'PENDING', next_retry_at = NULL, "
+                "last_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE removal_id = ?",
+                (removal_id,),
+            )
+        return {"removal_id": removal_id, "status": "PENDING"}
 
     async def _delete_directories(self, directories, retained: set[Path]) -> tuple[list[str], list[str]]:
         """Clean only registered attempt trees, never the shared work/library root."""

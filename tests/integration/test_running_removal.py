@@ -167,6 +167,13 @@ async def test_cleanup_resumes_after_restart_and_retries_failed_file_unlink(data
     assert status == "PENDING" and json.loads(failed) == [str(source)] and source.exists()
     monkeypatch.setattr(removal, "_unlink_unreferenced_sync", original)
     restarted = archived(database, tmp_path)
+    # R113: the failed attempt carries a backoff, so a restart does not retry in
+    # the same instant. What matters is that it *is* retried -- once the wait is
+    # over, the same manifest finishes and the file goes.
+    assert await restarted.process_removals() == 0
+    with database.connection() as c:
+        c.execute("UPDATE queue_removals SET next_retry_at = datetime('now', '-1 second')"
+                  " WHERE status = 'PENDING'")
     assert await restarted.process_removals() == 1
     assert not source.exists()
     with database.connection() as c:

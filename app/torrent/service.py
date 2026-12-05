@@ -35,6 +35,7 @@ from app.torrent.models import (
     TorrentDelivery,
     TorrentError,
     TorrentStatus,
+    torrent_wait_deadline_hours,
 )
 
 
@@ -334,6 +335,58 @@ class TorrentService:
                 )
             await asyncio.sleep(self._poll_seconds)
 
+    def _expire_overdue_waiting_sync(self) -> list[dict]:
+        """Fail torrents whose swarm never arrived (R113).
+
+        A `WAITING_TORRENT` row had no deadline: a magnet nobody seeds held its
+        candidate in PROCESSING for ever, and the operator's only clue was the
+        attention banner. The deadline turns it into an ordinary failure -- the
+        candidate returns to APPROVED so another source can be chosen, and the
+        job says `TORRENT_EXPIRED` rather than 「等待中」.
+        """
+        hours = torrent_wait_deadline_hours()
+        if not hours:
+            return []
+        with self._database.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT j.id, j.candidate_id, j.task_id FROM download_jobs j "
+                "WHERE j.provider = ? AND j.state = 'WAITING_TORRENT' "
+                "AND j.updated_at < datetime('now', ?) LIMIT 50",
+                (PROVIDER_NAME, f"-{int(hours)} hours"),
+            ).fetchall()
+            for job_id, candidate_id, task_id in rows:
+                connection.execute(
+                    "UPDATE queue_attempts SET status = 'FAILED', "
+                    "error_code = 'TORRENT_EXPIRED', finished_at = CURRENT_TIMESTAMP "
+                    "WHERE task_id = ? AND finished_at IS NULL",
+                    (task_id,),
+                )
+                connection.execute(
+                    "DELETE FROM queue_remote_resources WHERE task_id = ?", (task_id,)
+                )
+                connection.execute(
+                    "UPDATE download_jobs SET state = 'FAILED', "
+                    "error_code = 'TORRENT_EXPIRED', "
+                    "error_message = '等待种子超时，未等到可用的做种节点；已退回候选，可换其它来源', "
+                    "lease_owner = NULL, lease_expires_at = NULL, retry_at = NULL, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (job_id,),
+                )
+                connection.execute(
+                    "UPDATE candidates SET status = 'APPROVED', filter_reason = '', "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'PROCESSING'",
+                    (candidate_id,),
+                )
+                connection.execute(
+                    "UPDATE queue_tasks SET revision = revision + 1 WHERE task_id = ?",
+                    (task_id,),
+                )
+        return [
+            {"job_id": job_id, "candidate_id": candidate_id}
+            for job_id, candidate_id, _ in rows
+        ]
+
     async def poll_once(self) -> int:
         """Advance every parked job once.
 
@@ -344,6 +397,12 @@ class TorrentService:
         session = getattr(self._database, 'worker_session', None)
         if session is not None and session.stopping:
             return 0
+        expired = await run_sync(self._expire_overdue_waiting_sync)
+        if expired:
+            logging.getLogger(__name__).warning(
+                "torrent_wait_expired jobs=%d", len(expired),
+                extra={"error_code": "TORRENT_EXPIRED"},
+            )
         jobs = await run_sync(self._waiting_jobs_sync)
         if jobs:
             logging.getLogger(__name__).info(
