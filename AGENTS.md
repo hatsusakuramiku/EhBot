@@ -20,7 +20,11 @@ detailed log. Only dive into `AgentHelp/progress.md` after that. Run
 
 | Document | What it is |
 |----------|------------|
-| `AgentHelp/AGENTS.md` | Environment, architecture rules, business invariants, test baseline |
+| `AgentHelp/AGENTS.md` | Reading order, working agreement, environment, documentation rules (split in R116) |
+| `AgentHelp/ARCHITECTURE.md` | Module map and architecture rules |
+| `AgentHelp/INVARIANTS.md` | Business invariants of review → download → pack |
+| `AgentHelp/TESTING.md` | Test facts, environment traps, historical baselines |
+| `AgentHelp/HISTORY.md` | Phase handoffs and acceptance paragraphs |
 | `AgentHelp/PHASES.md` | **Read first**: one-line summary of every phase + pointers into `progress.md` |
 | `AgentHelp/progress.md` | Phase-by-phase implementation log; read bottom-up for current state |
 | `AgentHelp/EHBot.md` | Requirements spec |

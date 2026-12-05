@@ -275,3 +275,4 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 | R113 | 0.3.0rc14 / 2026-12-06 | 移除重试与无种子超时：迁移 049 重建 queue_removals（FAILED/attempts/退避）、/queue/removals/{id}/retry、TORRENT_WAIT_DEADLINE_HOURS 到期失败 | 6 条新用例 + 十一文件批次；Linux 容器待跑 | progress.md R113, QUEUE_V3_PROPOSAL.md |
 | R114 | 0.3.0rc14 / 2026-12-06 | 阶段耗时百分位：`queue_statistics` 增加 `steps`（p50/p90/p99，24 小时窗口），`/queue/metrics` 暴露 | 3 条新用例 + 37 条相关用例 | `progress.md` R114, `QUEUE_V3_PROPOSAL.md` |
 | R115 | 0.3.0rc14 / 2026-12-06 | 内联样式清零：新增 `utilities` 层，120+7 处 `style=` 改为类，守卫测试只留骨架屏动态宽度一项 | UI 七文件 287 条通过 | `progress.md` R115, `WEB_UI_V2_PROPOSAL.md` |
+| R116 | 0.3.0rc14 / 2026-12-06 | 文档拆分（AGENTS 132KB → 5 份主题文件）与 `database.py` 首次拆分（AI 目录 mixin + 共享行映射，4944→4057 行） | 单测 1308 条 0 失败 28.4s + 367 条集成用例 | `progress.md` R116 |
