@@ -56,15 +56,13 @@
     operator may still want to prepare a fallback template, and a control that
     silently discards an edit is worse than one that is visibly not in effect.
 -#}
-<section class="ui-panel" style="margin-bottom: var(--s-5)">
+<section class="ui-panel ui-mb-5">
   <h2 class="ui-section-title">归档路径来源</h2>
   <p class="ui-hint">
     二选一。<strong>模板与规则</strong>是现状；<strong>AI 生成</strong>由「设置 →
     AI 供应商」里配置的模型链读取作品元数据决定存放位置与文件名，下方的模板与规则不再生效。
   </p>
-  <form class="ui-form" method="post" action="{{ url_for('save_ai_path_settings') }}"
-        data-settings-action="path-ai" {% if settings_draft and settings_draft.action == 'path-ai' %}data-dirty="true"{% endif %}
-        style="margin-top: var(--s-4)">
+  <form class="ui-form ui-mt-4" method="post" action="{{ url_for('save_ai_path_settings') }}" data-settings-action="path-ai" {% if settings_draft and settings_draft.action == 'path-ai' %}data-dirty="true"{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {{ settings_command_fields('path-ai', 'path-ai') }}
     <fieldset class="ui-fieldset">
@@ -178,7 +176,7 @@
 
   {#- 路径决策模型：AI 页面拥有「全局默认」，这里只决定本页是跟随它还是自建一张。
       单独一个表单：链编辑器自己带若干 form，嵌在上面的大表单里会被浏览器丢弃。 -#}
-  <section class="ui-panel" style="margin-top: var(--s-5)">
+  <section class="ui-panel ui-mt-5">
     <h2 class="ui-section-title">路径决策模型</h2>
     <p class="ui-hint">
       默认<strong>跟随全局默认</strong>——在「设置 → AI 供应商」页配置的主力 + 备用列表。
@@ -204,7 +202,7 @@
       </div>
     </form>
 
-    <div style="margin-top: var(--s-4)" {% if ai.model_source != "custom" %}data-muted="true"{% endif %}>
+    <div {% if ai.model_source != "custom" %}data-muted="true"{% endif %} class="ui-mt-4">
       <h3 class="ui-section-title">本页的模型列表{% if ai.model_source != "custom" %}（未启用）{% endif %}</h3>
       {{ model_chain(ai.path_chain, ai.selectable_models, "/settings/paths/chain", csrf_token,
                      "还没有模型：先在「设置 → AI 供应商」添加供应商与模型，再回到这里加入列表。", scope='archive_path') }}
@@ -214,8 +212,7 @@
   {#- 清除缓存 is its own form: a nested form is ignored by HTML, and this one
       writes nothing the big form owns -- it only drops the answer cache, and the
       next pack asks again. -#}
-  <form method="post" action="{{ url_for('clear_ai_path_cache') }}" data-settings-action="path-cache-clear"
-        style="margin-top: var(--s-4)" {% if settings_draft and settings_draft.action == 'path-cache-clear' %}data-dirty="true"{% endif %}>
+  <form method="post" action="{{ url_for('clear_ai_path_cache') }}" data-settings-action="path-cache-clear" {% if settings_draft and settings_draft.action == 'path-cache-clear' %}data-dirty="true"{% endif %} class="ui-mt-4">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {{ settings_command_fields('path-cache-clear', 'path-cache') }}
     <div class="ui-form-actions">
@@ -224,7 +221,7 @@
   </form>
 </section>
 
-<section class="ui-panel" style="margin-bottom: var(--s-5)">
+<section class="ui-panel ui-mb-5">
   <h2 class="ui-section-title">一键重新归档</h2>
   {% if path_source == "ai" %}
   <p class="ui-hint">
@@ -246,9 +243,7 @@
     在作品详情页手动指定过路径的作品默认保持原样。
   </p>
   {% endif %}
-  <form class="ui-form" method="post" data-settings-action="rearchive"
-        action="{{ url_for('rearchive_archive_paths') }}"
-        style="margin-top: var(--s-4)" {% if settings_draft and settings_draft.action == 'rearchive' %}data-dirty="true"{% endif %}>
+  <form class="ui-form ui-mt-4" method="post" data-settings-action="rearchive" action="{{ url_for('rearchive_archive_paths') }}" {% if settings_draft and settings_draft.action == 'rearchive' %}data-dirty="true"{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {{ settings_command_fields('rearchive', 'rearchive') }}
     <label class="ui-checkline" data-layout="stack">
@@ -275,7 +270,7 @@
   </form>
 
   {% if rearchive %}
-  <h3 class="ui-section-title" style="margin-top: var(--s-5)">
+  <h3 class="ui-section-title ui-mt-5">
     {% if rearchive.dry_run %}试跑结果{% else %}运行结果{% endif %}{% if rearchive.force %}（强制）{% endif %}
   </h3>
   {% if not rearchive.queued and not rearchive.refiling and not rearchive.moved and not rearchive.unchanged and not rearchive.skipped %}
@@ -305,19 +300,19 @@
         {"title": "跳过", "key": "message", "rows": rearchive.skipped},
     ] %}
       {% if group.rows %}
-        <p class="ui-hint" style="margin: var(--s-4) 0 0">{{ group.title }}（{{ group.rows|length }}）</p>
-        <ul class="ui-form" style="margin: var(--s-2) 0 0; padding-left: var(--s-5)">
+        <p class="ui-hint ui-mt-4">{{ group.title }}（{{ group.rows|length }}）</p>
+        <ul class="ui-form ui-nested-list-sm">
           {% for item in group.rows %}
             <li>
               <a href="/works/{{ item.candidate_id }}">{{ item.title or ("作品 #" ~ item.candidate_id) }}</a>
               {% set detail = item[group.key] %}
-              {% if detail %}<span class="ui-hint" style="margin: 0">{{ detail }}</span>{% endif %}
+              {% if detail %}<span class="ui-hint ui-m0">{{ detail }}</span>{% endif %}
             </li>
           {% endfor %}
         </ul>
       {% endif %}
     {% endfor %}
-    <p class="ui-hint" style="margin-top: var(--s-4)">
+    <p class="ui-hint ui-mt-4">
       {% if rearchive.dry_run %}
       以上为试跑结果，未做任何改动。去掉「试跑」再提交即可执行。
       {% else %}
@@ -334,8 +329,7 @@
     <section class="ui-panel">
       <h2 class="ui-section-title">运行目录</h2>
       <p class="ui-hint">修改后下一个任务即使用新目录；已发布的文件不会自动迁移。</p>
-      <form data-settings-action="paths" {% if settings_draft and settings_draft.action == 'paths' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_archive_paths') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="paths" {% if settings_draft and settings_draft.action == 'paths' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_archive_paths') }}">
         {{ settings_command_fields('paths', 'directories') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="ui-field">
@@ -371,8 +365,7 @@
                       detail="下面的模板与规则在 AI 模式下不生效；只有在勾选「AI 不可用时回退到规则匹配」且模型链全部失败时，才会用到「兜底模板」。") }}
       {% endif %}
       <p class="ui-hint">每本书在书库目录内的相对路径。用 <code>/</code> 分层，最后一层是文件名（<code>.cbz</code> 自动追加）。</p>
-      <form data-settings-action="template" {% if settings_draft and settings_draft.action == 'template' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_library_template') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="template" {% if settings_draft and settings_draft.action == 'template' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_library_template') }}">
         {{ settings_command_fields('template', 'template') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="ui-field">
@@ -421,7 +414,7 @@
       </form>
 
       {% if template_preview %}
-        <h3 class="ui-section-title" style="margin-top: var(--s-5)">预览</h3>
+        <h3 class="ui-section-title ui-mt-5">预览</h3>
         <p class="ui-hint">对示例元数据渲染的结果，非法字符已替换：</p>
         <pre class="ui-code">{{ template_preview.rendered }}</pre>
         {{ ui.kv(template_preview.sample) }}
@@ -430,7 +423,7 @@
 
     <section class="ui-panel">
       <div class="ui-record-head">
-        <h2 class="ui-section-title" style="margin: 0">按规则匹配的路径模板</h2>
+        <h2 class="ui-section-title ui-m0">按规则匹配的路径模板</h2>
         <span class="ui-record-meta">{{ path_rules|length }} 项</span>
       </div>
       <p class="ui-hint">命中规则的作品使用该规则的路径模板；任何规则都不命中时，使用上方「归档路径模板」的默认值。作品详情页里手动指定过归档路径的作品始终优先，不受规则影响。</p>
@@ -439,14 +432,12 @@
           `path_rule_id` is the only thing that differs on the wire, and the
           condition rows are the same shared `condition_row` macro with the same
           field names, so one editor means one contract. -#}
-      <h3 class="ui-section-title" style="margin-top: var(--s-4)">{% if edit_rule %}编辑路径规则{% else %}新增路径规则{% endif %}</h3>
+      <h3 class="ui-section-title ui-mt-4">{% if edit_rule %}编辑路径规则{% else %}新增路径规则{% endif %}</h3>
       {% if edit_unsupported %}
         {{ ui.callout("这条规则无法在此编辑", tone="waiting",
                       detail="它包含嵌套的条件组，而编辑器只表达一层。可以试跑或删除后重建，避免保存时把规则改成别的意思。") }}
       {% endif %}
-      <form class="ui-form" method="post" action="{{ url_for('save_archive_path_rule') }}"
-            data-rule-editor data-rule-command data-settings-action="rule-paths-editor"
-            {% if rule_draft and rule_draft.action == 'save' %}data-dirty="true"{% endif %} style="margin-top: var(--s-4)">
+      <form class="ui-form ui-mt-4" method="post" action="{{ url_for('save_archive_path_rule') }}" data-rule-editor data-rule-command data-settings-action="rule-paths-editor" {% if rule_draft and rule_draft.action == 'save' %}data-dirty="true"{% endif %}>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {{ rule_command_fields(edit_rule, rule_current) }}
         {#- Present only when editing, so the same endpoint inserts or updates
@@ -537,13 +528,13 @@
       </form>
 
       {% if dry_run %}
-        <h3 class="ui-section-title" style="margin-top: var(--s-5)">试跑结果</h3>
+        <h3 class="ui-section-title ui-mt-5">试跑结果</h3>
         <p class="ui-hint">
           在最近 {{ dry_run.scanned }} 个候选中命中 {{ dry_run.matched }} 个{% if dry_run.truncated %}（历史还有更早的候选未纳入本次试跑，上限 {{ dry_run_scan_limit }}）{% endif %}。
           试跑不写入任何数据，也不会改变打包路径。
         </p>
         {% if dry_run.hits %}
-          <ul class="ui-form" style="margin: var(--s-4) 0 0; padding-left: var(--s-5)">
+          <ul class="ui-form ui-nested-list">
             {% for hit in dry_run.hits %}
               <li>
                 <a href="{{ hit.href }}">{{ hit.title or "未命名候选" }}</a>
@@ -562,8 +553,7 @@
       {% for rule in path_rules %}
         {#- `data-selected` marks the rule currently loaded in the editor, so an
             operator scrolling the list can see which row the form belongs to. -#}
-        <article class="ui-record" style="margin-top: var(--s-4)"
-                 {% if edit_rule_id == rule.rule_id %}data-selected="true"{% endif %}>
+        <article class="ui-record ui-mt-4" {% if edit_rule_id == rule.rule_id %}data-selected="true"{% endif %}>
           <div class="ui-record-head">
             <span class="ui-record-title">{{ rule.name }}</span>
             <span class="ui-record-meta">优先级 {{ rule.priority }} · 版本 {{ rule.version }}</span>
@@ -571,9 +561,9 @@
           </div>
           {#- The stored renderings, not ones recomputed here: the browser has no
               business owning a second DSL writer or a second template renderer. -#}
-          <p class="ui-hint" style="margin: var(--s-2) 0 0">路径模板</p>
+          <p class="ui-hint ui-mt-2">路径模板</p>
           <pre class="ui-code">{{ rule.path_template }}</pre>
-          <p class="ui-hint" style="margin-top: var(--s-2)">条件</p>
+          <p class="ui-hint ui-mt-2">条件</p>
           <pre class="ui-code">{{ rule.dsl }}</pre>
           <div class="ui-form-actions">
             {#- 编辑 is a link because it only loads the form; the two actions

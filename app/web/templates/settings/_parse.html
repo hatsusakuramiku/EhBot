@@ -26,8 +26,7 @@
         决定哪些监听消息会被解析成候选。默认「只解析含 ExHentai / e-hentai
         画廊链接的消息」，其余消息在抓取元数据之前就会被忽略。
       </p>
-      <form data-settings-action="parse" {% if settings_draft and settings_draft.action == 'parse' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_parse_rules') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="parse" {% if settings_draft and settings_draft.action == 'parse' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_parse_rules') }}">
         {{ settings_command_fields('parse', 'parse') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
@@ -41,7 +40,7 @@
           开关只有在关闭它之后才有效。这就是默认的「只解析含 Eh 链接的消息」。
         </small>
 
-        <label class="ui-checkline" style="margin-top: var(--s-3)">
+        <label class="ui-checkline ui-mt-3">
           <input class="ui-checkbox" name="accept_photo" type="checkbox"
                  {% if preference_value('parse', 'accept_photo', parse_rules.accept_photo, check=true) %}checked{% endif %}>
           <span>接受纯图片预览消息</span>
@@ -105,8 +104,7 @@
       {% if not candidate_admission.enabled_overridden %}
         <p class="ui-hint">当前为默认值：关闭。</p>
       {% endif %}
-      <form data-settings-action="admission" {% if settings_draft and settings_draft.action == 'admission' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_candidate_admission') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="admission" {% if settings_draft and settings_draft.action == 'admission' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_candidate_admission') }}">
         {{ settings_command_fields('admission', 'admission') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
@@ -120,7 +118,7 @@
           也不会产生 AI 调用。
         </small>
 
-        <div class="ui-field" style="margin-top: var(--s-3)">
+        <div class="ui-field ui-mt-3">
           <label for="ai-candidate-fallback">判定失败时的兜底动作</label>
           <select class="ui-select" id="ai-candidate-fallback" name="ai_candidate_fallback">
             {% for fallback in candidate_fallbacks %}
@@ -161,14 +159,14 @@
           <button class="ui-btn" data-variant="primary" type="submit">保存 AI 判定设置</button>
         </div>
       </form>
-      <details style="margin-top: var(--s-3)">
+      <details class="ui-mt-3">
         <summary class="ui-hint">查看默认提示词</summary>
-        <pre class="ui-hint" style="white-space: pre-wrap">{{ candidate_prompt_default }}</pre>
+        <pre class="ui-hint ui-pre-wrap">{{ candidate_prompt_default }}</pre>
       </details>
 
       {#- 候选判定模型：AI 页拥有「全局默认」，这里只决定本页跟随它还是自建一张。
           与归档路径页同一个编辑器、同一套动作，只是挂在 /settings/parse/chain。 -#}
-      <div style="margin-top: var(--s-5)">
+      <div class="ui-mt-5">
         <h3 class="ui-section-title">候选判定模型</h3>
         <p class="ui-hint">
           默认<strong>跟随全局默认</strong>——在「设置 → AI 供应商」页配置的主力 + 备用列表。
@@ -196,8 +194,7 @@
           </div>
         </form>
 
-        <div style="margin-top: var(--s-4)"
-             {% if candidate_ai.model_source != "custom" %}data-muted="true"{% endif %}>
+        <div {% if candidate_ai.model_source != "custom" %}data-muted="true"{% endif %} class="ui-mt-4">
           <h4 class="ui-section-title">本页的模型列表{% if candidate_ai.model_source != "custom" %}（未启用）{% endif %}</h4>
           {{ model_chain(candidate_ai.own_chain, candidate_ai.selectable_models, "/settings/parse/chain", csrf_token,
                          "还没有模型：先在「设置 → AI 供应商」添加供应商与模型，再回到这里加入列表。", scope='candidate_admission') }}

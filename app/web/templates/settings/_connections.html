@@ -21,7 +21,7 @@
     </form>
   </section>
   {% for account in accounts %}
-  <section class="ui-panel" style="margin-top: var(--s-4)" data-account-card="{{ account.account_id }}">
+  <section class="ui-panel ui-mt-4" data-account-card="{{ account.account_id }}">
     <div class="ui-record-head">
       <h2 class="ui-section-title">{{ account.label }} · {{ {"TG_BOT": "Telegram Bot", "TG_USER": "Telegram 用户账号", "EH": "EH"}[account.kind] }}</h2>
       <span data-account-state>{{ "正在停止" if account.stop_operation_id else "已启用" if account.enabled else "已停用" }} · {{ "已验证" if account.verified else "未验证" }}</span>

@@ -32,8 +32,7 @@
     <section class="ui-panel">
       <h2 class="ui-section-title">运行参数</h2>
       <p class="ui-hint">保存后无需重启；新任务采用新参数，旧客户端重新读取配置后采用新的轮询间隔。</p>
-      <form data-settings-action="system" {% if settings_draft and settings_draft.action == 'system' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_system_settings') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="system" {% if settings_draft and settings_draft.action == 'system' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_system_settings') }}">
         {{ settings_command_fields('system', 'system') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="ui-field">
@@ -136,9 +135,9 @@
             {%- if not system.timezone_overridden %} 当前为默认值。{% endif %}
           </small>
         </div>
-        <fieldset class="ui-field" style="border: 0; padding: 0; margin: 0">
+        <fieldset class="ui-field ui-flush-input">
           <legend>自动下载优先级</legend>
-          <small style="display: block; margin-bottom: var(--s-2)">
+          <small class="ui-label-block">
             自动选路按这个顺序尝试；不可用（没有该来源的数据、账号未配置、会话断开）的直接跳过。
             默认顺序：TG 大文件 → 预览页 → qB 下载 → Eh 原档。
             {%- if not system.download_source_priority_overridden %} 当前为默认值。{% endif %}
@@ -167,7 +166,7 @@
             </li>
             {% endfor %}
           </ol>
-          <label class="ui-checkline" style="margin-top: var(--s-3)">
+          <label class="ui-checkline ui-mt-3">
             <input type="checkbox" name="exhentai_auto_fallback" value="1"
                    {% if preference_value('system', 'exhentai_auto_fallback', '1' if system.exhentai_auto_fallback else '') %}checked{% endif %}>
             允许自动兜底到 Eh 原档（会消耗 GP，默认关闭）
@@ -216,7 +215,7 @@
   </div>
 </div>
 
-<section class="ui-panel" style="margin-top: var(--s-4)">
+<section class="ui-panel ui-mt-4">
   <h2 class="ui-section-title">运行日志</h2>
   {% if not logs.enabled %}
     <p class="ui-hint">

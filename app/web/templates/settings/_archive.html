@@ -19,7 +19,7 @@
   <div class="ui-settings-col">
     <section class="ui-panel">
       <div class="ui-record-head">
-        <h2 class="ui-section-title" style="margin: 0">qBittorrent 客户端</h2>
+        <h2 class="ui-section-title ui-m0">qBittorrent 客户端</h2>
         <div class="ui-record-badges">{{ ui.badge(torrent.readiness) }}</div>
       </div>
       <p class="ui-hint">EH 种子是免费的原档来源。下载由外部 qBittorrent 完成，本进程不跑 P2P。</p>
@@ -27,8 +27,7 @@
         {{ ui.callout("种子路线已关闭", tone="muted",
                       detail="TORRENT_ENABLED=false。下方设置仍可保存，但不会生效。") }}
       {% endif %}
-      <form data-settings-action="torrent" {% if settings_draft and settings_draft.action == 'torrent' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_torrent_client_settings') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="torrent" {% if settings_draft and settings_draft.action == 'torrent' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_torrent_client_settings') }}">
         {{ settings_command_fields('torrent', 'torrent') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="ui-field">
@@ -86,8 +85,7 @@
         </div>
       </form>
       {% if torrent.configured and torrent_enabled %}
-        <form method="post" action="{{ url_for('test_torrent_client') }}"
-              style="margin-top: var(--s-3)">
+        <form method="post" action="{{ url_for('test_torrent_client') }}" class="ui-mt-3">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button class="ui-btn" type="submit">测试连通性</button>
         </form>
@@ -97,8 +95,7 @@
     <section class="ui-panel">
       <h2 class="ui-section-title">下载后自动打包</h2>
       <p class="ui-hint">任意来源（Telegram、ExHentai、预览页、种子）下载完成后自动进入 CBZ 转换队列。转换按候选幂等，重复触发不会产生重复任务。</p>
-      <form data-settings-action="auto-pack" {% if settings_draft and settings_draft.action == 'auto-pack' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_auto_pack_after_download') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="auto-pack" {% if settings_draft and settings_draft.action == 'auto-pack' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_auto_pack_after_download') }}">
         {{ settings_command_fields('auto-pack', 'auto-pack') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label class="ui-checkline">
@@ -115,8 +112,7 @@
     <section class="ui-panel">
       <h2 class="ui-section-title">下载并发与排队上限</h2>
       <p class="ui-hint">并发数决定同时能跑几个下载（打包始终一个）；排队上限到顶后新任务会被拒绝，直到队列降下来。两项都是「一次保存」的设置，下一轮认领立即生效。</p>
-      <form data-settings-action="queue" {% if settings_draft and settings_draft.action == 'queue' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_queue_settings') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="queue" {% if settings_draft and settings_draft.action == 'queue' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_queue_settings') }}">
         {{ settings_command_fields('queue', 'queue') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="ui-grid">
@@ -151,14 +147,13 @@
     <section class="ui-panel">
       <h2 class="ui-section-title">预览页页数不一致</h2>
       <p class="ui-hint">预览页的图片数有时和画廊元数据里的页数对不上，多数是元数据本身不准。默认把这种任务停在「待确认页数」，由操作员看着两个数字决定继续还是换源。</p>
-      <form data-settings-action="telegraph" {% if settings_draft and settings_draft.action == 'telegraph' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_telegraph_settings') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="telegraph" {% if settings_draft and settings_draft.action == 'telegraph' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_telegraph_settings') }}">
         {{ settings_command_fields('telegraph', 'telegraph') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <fieldset class="ui-field" style="border: 0; padding: 0; margin: 0">
+        <fieldset class="ui-field ui-flush-input">
           <legend>页数策略</legend>
           {% for option in telegraph_policy.options %}
-          <label class="ui-checkline" style="align-items: flex-start">
+          <label class="ui-checkline ui-items-start">
             <input class="ui-checkbox" type="radio" name="page_count_policy" value="{{ option.code }}"
                    {% if preference_value('telegraph', 'page_count_policy', telegraph_policy.value) == option.code %}checked{% endif %}>
             <span data-layout="stack">
@@ -176,7 +171,7 @@
 
     <section class="ui-panel">
       <div class="ui-record-head">
-        <h2 class="ui-section-title" style="margin: 0">归档工具链</h2>
+        <h2 class="ui-section-title ui-m0">归档工具链</h2>
         <div class="ui-record-badges">{{ ui.badge(toolchain.readiness) }}</div>
       </div>
       <p class="ui-hint">7-Zip 官方二进制 {{ toolchain.version }}。RAR / 7Z / 分卷 / 加密归档都依赖它。</p>
@@ -188,8 +183,7 @@
         <p class="ui-hint">官方未为当前平台发布二进制，请自行安装后在右侧 profile 中填写绝对路径。</p>
       {% endif %}
       {% if toolchain.platform_supported %}
-        <form data-settings-action="toolchain-install" {% if toolchain_draft %}data-dirty="true"{% endif %} method="post" action="{{ url_for('install_archive_toolchain') }}"
-              style="margin-top: var(--s-3)">
+        <form data-settings-action="toolchain-install" {% if toolchain_draft %}data-dirty="true"{% endif %} method="post" action="{{ url_for('install_archive_toolchain') }}" class="ui-mt-3">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="expected_revision" value="{{ toolchain_draft.expected_revision if toolchain_draft else toolchain.revision }}">
           <input type="hidden" name="idempotency_key" value="{{ toolchain_draft.idempotency_key if toolchain_draft else new_command_key() }}">
@@ -213,8 +207,7 @@
     <section class="ui-panel">
       <h2 class="ui-section-title">安全限制</h2>
       <p class="ui-hint">在全量解压之前生效。任何超限压缩包直接失败，不会被部分解开。</p>
-      <form data-settings-action="limits" {% if settings_draft and settings_draft.action == 'limits' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_archive_limits') }}"
-            style="margin-top: var(--s-4)">
+      <form data-settings-action="limits" {% if settings_draft and settings_draft.action == 'limits' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_archive_limits') }}">
         {{ settings_command_fields('limits', 'archive-limits') }}
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="ui-form-grid">
@@ -267,15 +260,13 @@
 
     <section class="ui-panel">
       <div class="ui-record-head">
-        <h2 class="ui-section-title" style="margin: 0">工具 profile</h2>
+        <h2 class="ui-section-title ui-m0">工具 profile</h2>
         <span class="ui-record-meta">{{ profiles|length }} 项</span>
       </div>
       <p class="ui-hint">只能选择已登记的 profile。本页不接受任意命令行。</p>
       {% for profile in profiles %}
         {% set original = profile_draft['values'] if profile_draft and profile_draft.name == profile.name else none %}
-        <form data-profile-command data-settings-action="profile-{{ profile.profile_uuid }}" {% if original %}data-dirty="true"{% endif %} class="ui-record" method="post"
-              action="{{ url_for('save_archive_tool_profile', name=profile.name) }}"
-              style="margin-top: var(--s-4)">
+        <form data-profile-command data-settings-action="profile-{{ profile.profile_uuid }}" {% if original %}data-dirty="true"{% endif %} class="ui-record ui-mt-4" method="post" action="{{ url_for('save_archive_tool_profile', name=profile.name) }}">
           <input type="hidden" name="profile_uuid" value="{{ original.profile_uuid if original else profile.profile_uuid }}">
           <input type="hidden" name="expected_revision" value="{{ original.expected_revision if original else profile.revision }}">
           <input type="hidden" name="idempotency_key" value="{{ original.idempotency_key if original else new_command_key() }}">

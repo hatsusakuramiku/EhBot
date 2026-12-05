@@ -125,7 +125,7 @@
   {% set draft = ai_chain_draft %}
   {% set values = draft['values'] %}
   {% set revision = settings_versions['ai-chain:' ~ draft.scope] %}
-  <section class="ui-panel" style="margin-bottom: var(--s-5)">
+  <section class="ui-panel ui-mb-5">
     <h2 class="ui-section-title">未完成的模型链操作</h2>
     <form class="ui-form" data-ai-chain-command data-settings-action="ai-chain-draft-{{ draft.scope }}-{{ draft.action }}-{{ values.get('model_uuid', '') }}" data-dirty="true" method="post" action="{{ ai_chain_retry_url }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -147,7 +147,7 @@
 {% if ai_catalogue_draft %}
   {% set draft = ai_catalogue_draft %}
   {% set values = draft['values'] %}
-  <section class="ui-panel" style="margin-bottom: var(--s-5)">
+  <section class="ui-panel ui-mb-5">
     <h2 class="ui-section-title">未完成的 Key / 模型操作</h2>
     <form class="ui-form" method="post" action="{{ ai_catalogue_retry_url }}" data-ai-catalogue-command="{{ draft.action }}"
           data-ai-catalogue-draft data-settings-action="ai-catalogue-draft-{{ draft.action }}-{{ values.get('provider_uuid', values.get('key_uuid', values.get('model_uuid', ''))) }}" data-dirty="true">

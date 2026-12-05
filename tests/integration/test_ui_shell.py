@@ -571,6 +571,28 @@ def test_static_assets_carry_a_cache_policy(tmp_path: Path) -> None:
     assert login.headers["cache-control"] == "no-store"
 
 
+def test_no_template_carries_an_inline_style() -> None:
+    """R115: every `style=` attribute became a utility class.
+
+    There were 128 of them, almost all `margin-top: var(--s-4)`: spacing that
+    already had a token, written where a stylesheet cannot see it. The classes
+    live in the `utilities` layer of `ui.css`; this test is what keeps the
+    count at zero instead of letting the next template reintroduce one.
+    """
+    templates = Path(__file__).resolve().parents[2] / "app" / "web" / "templates"
+    #: One exception, and it has to stay one: a skeleton's width is a runtime
+    #: value a caller passes in, and no class can express an arbitrary width.
+    allowed = {"components\\ui.html:381", "components/ui.html:381"}
+    offenders = [
+        f"{path.relative_to(templates)}:{number}"
+        for path in templates.rglob("*.html")
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if 'style="' in line
+        and f"{path.relative_to(templates)}:{number}" not in allowed
+    ]
+    assert not offenders, offenders
+
+
 def test_the_shell_uses_native_dialogs_and_does_not_sweep_teleports() -> None:
     """R106 replaced the teleport machinery with `<dialog>`.
 

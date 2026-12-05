@@ -1670,6 +1670,40 @@ canvas {
 
 .ui-root ::selection { background: var(--t-accent-ring); }
 .ui-input, .ui-textarea { caret-color: var(--t-accent); }
+
+/* --------------------------------------------------------------------------
+   16c. Utilities (R115)
+
+   Spacing that used to be `style="margin-top: var(--s-4)"` in a template. One
+   class per pattern that actually occurred, not a spacing scale -- a utility
+   layer that nobody needs is a second design system.
+   -------------------------------------------------------------------------- */
+
+@layer utilities {
+  .ui-m0 { margin: 0; }
+  .ui-mt-0 { margin-block-start: 0; }
+  .ui-mt-2 { margin-block-start: var(--s-2); }
+  .ui-mt-3 { margin-block-start: var(--s-3); }
+  .ui-mt-4 { margin-block-start: var(--s-4); }
+  .ui-mt-5 { margin-block-start: var(--s-5); }
+  .ui-mb-4 { margin-block-end: var(--s-4); }
+  .ui-mb-5 { margin-block-end: var(--s-5); }
+  /* A list whose markers are unwanted and whose indent belongs to the panel. */
+  .ui-flush-list { margin: var(--s-3) 0 0; padding-inline-start: 0; list-style: none; }
+  .ui-nested-list { margin: var(--s-4) 0 0; padding-inline-start: var(--s-5); }
+  .ui-nested-list-sm { margin: var(--s-2) 0 0; padding-inline-start: var(--s-5); }
+  /* A checkbox/radio that fills its column without its own box. */
+  .ui-flush-input { border: 0; padding: 0; margin: 0; }
+  /* A value an operator copies or compares character by character. */
+  .ui-breakable { word-break: break-all; user-select: all; }
+  .ui-pre-wrap { white-space: pre-wrap; }
+  .ui-items-start { align-items: flex-start; }
+  .ui-scroll-16 { max-height: 16rem; overflow: auto; }
+  .ui-scroll-18 { max-height: 18rem; overflow: auto; }
+  /* A control's caption, above the control rather than beside it. */
+  .ui-label-block { display: block; margin-block-end: var(--s-2); }
+  .ui-hint-tight { display: block; margin-block-start: 2px; }
+}
 /* --------------------------------------------------------------------------
    17. Demo page only
    -------------------------------------------------------------------------- */

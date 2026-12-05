@@ -37,7 +37,7 @@
   {% else %}
     {% set draft_url = url_for('fetch_ai_provider_models', provider_id=draft.target_id) %}
   {% endif %}
-  <section class="ui-panel" style="margin-bottom: var(--s-5)">
+  <section class="ui-panel ui-mb-5">
     <h2 class="ui-section-title">未受理的 AI 操作</h2>
     <p class="ui-hint">原操作条件已保留。请核对下方当前配置后再决定是否重新发起。</p>
     <form data-ai-network-command data-ai-network-draft data-settings-action="ai-network-draft-{{ draft.action }}-{{ draft['values'].get('model_uuid') or draft['values'].get('provider_uuid') or 'all' }}"
@@ -56,7 +56,7 @@
 {% endif %}
 
 {% if ai_operation %}
-  <section class="ui-panel" data-ai-operation="{{ ai_operation.ai_operation_id }}" style="margin-bottom: var(--s-5)">
+  <section class="ui-panel ui-mb-5" data-ai-operation="{{ ai_operation.ai_operation_id }}">
     <h2 class="ui-section-title">AI 操作结果</h2>
     {% if ai_operation.status == 'RUNNING' %}
       <p>正在执行，可离开此页；返回后查看结果不会再次发送请求。</p>
@@ -78,7 +78,7 @@
 {% endif %}
 
 {% if network_operations %}
-  <details class="ui-panel" style="margin-bottom: var(--s-5)">
+  <details class="ui-panel ui-mb-5">
     <summary>最近的 AI 测试与拉取</summary>
     {% for operation in network_operations %}
       <p><a href="{{ url_for('settings_section', section='ai') }}?ai_operation={{ operation.ai_operation_id }}">{{ '拉取模型' if operation.action == 'fetch' else '模型测试' }} · {{ {'RUNNING': '执行中', 'COMPLETED': '已完成', 'FAILED': '失败', 'UNKNOWN': '结果未知'}[operation.status] }}</a></p>
@@ -87,7 +87,7 @@
 {% endif %}
 
 {# ------------------------------------------------------ AI 功能总开关 #}
-<section class="ui-panel" style="margin-bottom: var(--s-5)">
+<section class="ui-panel ui-mb-5">
   <h2 class="ui-section-title">AI 功能总开关</h2>
   <p class="ui-hint">
     整条控制链：<strong>总开关 → 各功能开关 → 该功能模型</strong>（本页配置的主力 + 备用；
@@ -98,8 +98,7 @@
     {{ ui.callout("AI 功能已全局关闭", tone="waiting",
                   detail="所有功能都不会再调用模型：归档路径按模板与规则处理，AI 候选判定自动跳过。供应商、Key、模型链与各功能开关都原样保留，重新打开即恢复。") }}
   {% endif %}
-  <form data-settings-action="ai-master" {% if settings_draft and settings_draft.action == 'ai-master' %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_ai_master_switch') }}"
-        style="margin-top: var(--s-4)">
+  <form data-settings-action="ai-master" {% if settings_draft and settings_draft.action == 'ai-master' %}data-dirty="true"{% endif %} class="ui-form ui-mt-4" method="post" action="{{ url_for('save_ai_master_switch') }}">
     {{ settings_command_fields('ai-master', 'ai-master') }}
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="ui-checkline">
@@ -117,7 +116,7 @@
 </section>
 
 {# ------------------------------------------------------ 全局默认模型 #}
-<section class="ui-panel" style="margin-bottom: var(--s-5)">
+<section class="ui-panel ui-mb-5">
   <h2 class="ui-section-title">全局默认模型</h2>
   <p class="ui-hint">
     打包等用到 AI 的地方按这个顺序调用：<strong>第 0 位是主力</strong>，其余是备用回退。
@@ -127,7 +126,7 @@
   {{ model_chain(default_chain, selectable_models, "/settings/ai/chain", csrf_token,
                  "还没有模型：先在下面添加供应商，再从 /v1/models 拉取或手填模型名，然后用「设为主力」把它放到这里。") }}
   {% if selectable_models %}
-    <div class="ui-form-actions" style="margin-top: var(--s-3)">
+    <div class="ui-form-actions ui-mt-3">
       <form method="post" action="{{ url_for('verify_all_ai_models') }}" data-settings-action="ai-network-all">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {{ ai_network_command_fields('all') }}
@@ -138,7 +137,7 @@
 </section>
 
 {# ------------------------------------------------------ 新增供应商 #}
-<section class="ui-panel" style="margin-bottom: var(--s-5)">
+<section class="ui-panel ui-mb-5">
   <h2 class="ui-section-title">新增供应商</h2>
   <p class="ui-hint">
     仅支持 OpenAI 兼容端点（<code>/chat/completions</code> 与 <code>/models</code>）。
@@ -207,7 +206,7 @@
   <div class="ui-workbench">
     <aside class="ui-panel ui-workbench-side">
       <h2 class="ui-section-title">供应商</h2>
-      <ul class="ui-nav" style="margin-top: 0">
+      <ul class="ui-nav ui-mt-0">
         {% for provider in providers %}
           <li>
             <a class="ui-nav-link{% if selected_provider and provider.provider_id == selected_provider.provider_id %} is-active{% endif %}"
@@ -215,7 +214,7 @@
                {% if selected_provider and provider.provider_id == selected_provider.provider_id %}aria-current="page"{% endif %}>
               <span class="ui-nav-label">
                 {{ provider.name }}
-                <small class="ui-hint" style="display: block; margin-top: 2px">
+                <small class="ui-hint ui-hint-tight">
                   Key {{ provider.usable_key_count }}/{{ provider.key_count }} 可用 ·
                   模型 {{ provider.enabled_model_count }}/{{ provider.model_count }} 启用
                 </small>
@@ -232,14 +231,14 @@
         {% set provider_query = "" if not provider.provider_id else "?provider=" ~ provider.provider_id %}
         <section class="ui-panel">
           <div class="ui-record-head">
-            <h2 class="ui-section-title" style="margin: 0">{{ provider.name }}</h2>
+            <h2 class="ui-section-title ui-m0">{{ provider.name }}</h2>
             <div class="ui-record-badges">
               {{ ui.badge(provider.enablement) }}
               <span class="ui-record-meta">{{ provider.code_label }}</span>
             </div>
           </div>
           <p class="ui-hint">{{ provider.base_url }}</p>
-          <div class="ui-form-actions" style="margin-top: var(--s-3)">
+          <div class="ui-form-actions ui-mt-3">
             {% if not provider.draft_only %}
             <form method="post" action="{{ url_for('verify_ai_provider_models', provider_id=provider.provider_id) }}{{ provider_query }}" data-settings-action="ai-network-provider-{{ provider.provider_uuid }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -258,7 +257,7 @@
                           size="sm", key=provider.provider_uuid) }}
           </div>
 
-          <details style="margin-top: var(--s-4)"{% if ai_provider_draft and ai_provider_draft.action == 'save' and ai_provider_draft['values'].get('provider_id') %} open{% endif %}>
+          <details {% if ai_provider_draft and ai_provider_draft.action == 'save' and ai_provider_draft['values'].get('provider_id') %} open{% endif %} class="ui-mt-4">
             <summary>编辑供应商</summary>
             <form data-ai-provider-command data-settings-action="ai-provider-save-{{ provider.provider_uuid }}" {% if ai_provider_draft and ai_provider_draft.action == 'save' and ai_provider_draft['values'].get('provider_id') %}data-dirty="true"{% endif %} class="ui-form" method="post" action="{{ url_for('save_ai_provider') }}{{ provider_query }}">
               {{ ai_provider_command_fields(provider) }}
@@ -317,7 +316,7 @@
 
         {% if not provider.draft_only %}
         {# ------------------------------------------------ Key 管理 #}
-        <section class="ui-panel" style="margin-top: var(--s-5)">
+        <section class="ui-panel ui-mt-5">
           <h2 class="ui-section-title">API Key</h2>
           <p class="ui-hint">
             一行一把，可写 <code>备注:密钥</code>；空行与 <code>#</code> 开头的行会被忽略。
@@ -337,9 +336,9 @@
           </form>
 
           {% if provider.api_keys %}
-            <ul class="ui-form" style="margin: var(--s-3) 0 0; padding-left: 0; list-style: none">
+            <ul class="ui-form ui-flush-list">
               {% for key in provider.api_keys %}
-                <li class="ui-record" style="margin-top: var(--s-2)">
+                <li class="ui-record ui-mt-2">
                   <div class="ui-record-head">
                     <span class="ui-record-title">{{ key.label or "（无备注）" }}</span>
                     <div class="ui-record-badges">
@@ -389,7 +388,7 @@
         </section>
 
         {# ------------------------------------------------ 模型 #}
-        <section class="ui-panel" style="margin-top: var(--s-5)">
+        <section class="ui-panel ui-mt-5">
           <h2 class="ui-section-title">模型</h2>
           <p class="ui-hint">
             从 <code>{{ provider.base_url }}/models</code> 拉取后勾选，或手填模型名。
@@ -404,13 +403,12 @@
           </form>
 
           {% if discovered and discovered.provider_id == provider.provider_id and discovered.provider_uuid == provider.provider_uuid %}
-            <form data-ai-catalogue-command="models-add" data-settings-action="ai-models-selected-{{ provider.provider_uuid }}" class="ui-form" method="post" action="{{ url_for('add_ai_provider_models', provider_id=provider.provider_id) }}{{ provider_query }}"
-                  style="margin-top: var(--s-3)">
+            <form data-ai-catalogue-command="models-add" data-settings-action="ai-models-selected-{{ provider.provider_uuid }}" class="ui-form ui-mt-3" method="post" action="{{ url_for('add_ai_provider_models', provider_id=provider.provider_id) }}{{ provider_query }}">
               {{ ai_catalogue_command_fields('models-add', provider) }}
               <input type="hidden" name="discovery_operation_id" value="{{ discovered.operation_id }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <p class="ui-hint">供应商返回了 {{ discovered.names|length }} 个模型名称，勾选后一次加入：</p>
-              <div style="max-height: 16rem; overflow: auto">
+              <div class="ui-scroll-16">
                 {% for name in discovered.names %}
                   <label class="ui-checkline">
                     <input class="ui-checkbox" type="checkbox" name="model_name" value="{{ name }}">
@@ -424,8 +422,7 @@
             </form>
           {% endif %}
 
-          <form data-ai-catalogue-command="models-add" data-settings-action="ai-models-add-{{ provider.provider_uuid }}" class="ui-form" method="post" action="{{ url_for('add_ai_provider_models', provider_id=provider.provider_id) }}{{ provider_query }}"
-                style="margin-top: var(--s-3)">
+          <form data-ai-catalogue-command="models-add" data-settings-action="ai-models-add-{{ provider.provider_uuid }}" class="ui-form ui-mt-3" method="post" action="{{ url_for('add_ai_provider_models', provider_id=provider.provider_id) }}{{ provider_query }}">
             {{ ai_catalogue_command_fields('models-add', provider) }}
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <div class="ui-field">
@@ -438,9 +435,9 @@
           </form>
 
           {% if provider.models %}
-            <ul class="ui-form" style="margin: var(--s-3) 0 0; padding-left: 0; list-style: none">
+            <ul class="ui-form ui-flush-list">
               {% for model in provider.models %}
-                <li class="ui-record" style="margin-top: var(--s-2)">
+                <li class="ui-record ui-mt-2">
                   <div class="ui-record-head">
                     <span class="ui-record-title">{{ model.name }}</span>
                     <div class="ui-record-badges">
@@ -452,7 +449,7 @@
                     </div>
                   </div>
                   {% if model.last_verify_error %}
-                    <p class="ui-hint" style="margin: var(--s-2) 0 0">{{ model.last_verify_error }}</p>
+                    <p class="ui-hint ui-mt-2">{{ model.last_verify_error }}</p>
                   {% endif %}
                   <div class="ui-form-actions">
                     <form method="post" action="{{ url_for('verify_ai_provider_model', model_id=model.model_id) }}{{ provider_query }}" data-settings-action="ai-network-model-{{ model.model_uuid }}">
@@ -480,7 +477,7 @@
                                   form='ai-model-delete-' ~ model.model_uuid,
                                   size="sm", key=model.model_uuid) }}
                   </div>
-                  <details style="margin-top: var(--s-2)">
+                  <details class="ui-mt-2">
                     <summary>请求参数</summary>
                     <form data-ai-catalogue-command="model-params" data-settings-action="ai-model-params-{{ model.model_uuid }}" class="ui-form" method="post" action="{{ url_for('save_ai_provider_model_params', model_id=model.model_id) }}{{ provider_query }}">
                       {{ ai_catalogue_command_fields('model-params', model) }}

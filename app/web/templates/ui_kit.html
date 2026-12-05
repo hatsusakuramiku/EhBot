@@ -43,7 +43,7 @@
 <section class="ui-section" aria-labelledby="s-type">
   <h2 class="ui-section-title" id="s-type">排版与令牌</h2>
   <div class="ui-panel">
-    <p class="ui-hint" style="margin-top: 0">尺度按 1.2 递增，令牌名即 <code>--fs-*</code>。浅色/深色来自同一份 <code>light-dark()</code> 定义，切右上角主题即可对照。</p>
+    <p class="ui-hint ui-mt-0">尺度按 1.2 递增，令牌名即 <code>--fs-*</code>。浅色/深色来自同一份 <code>light-dark()</code> 定义，切右上角主题即可对照。</p>
     <div class="ui-type-scale">
       {% for step in demo.type_scale %}
       <p class="ui-type-sample" data-step="{{ step.step }}"><code>--fs-{{ step.step }}</code> {{ step.label }}</p>
@@ -55,17 +55,17 @@
 <section class="ui-section" aria-labelledby="s-badge">
   <h2 class="ui-section-title" id="s-badge">状态徽章</h2>
   <div class="ui-panel">
-    <p class="ui-hint" style="margin-top: 0">枚举 → 中文标签与语义色由 <code>app/api/status.py</code> 决定；模板不做映射。带脉冲点的是进行中的状态（<code>live</code>）。</p>
-    <div class="ui-demo-row" style="margin-top: var(--s-3)">
+    <p class="ui-hint ui-mt-0">枚举 → 中文标签与语义色由 <code>app/api/status.py</code> 决定；模板不做映射。带脉冲点的是进行中的状态（<code>live</code>）。</p>
+    <div class="ui-demo-row ui-mt-3">
       {% for code in demo.candidate_states %}{{ ui.badge_for(code) }}{% endfor %}
     </div>
-    <div class="ui-demo-row" style="margin-top: var(--s-3)">
+    <div class="ui-demo-row ui-mt-3">
       {% for code in demo.job_states %}{{ ui.badge_for(code) }}{% endfor %}
     </div>
-    <div class="ui-demo-row" style="margin-top: var(--s-3)">
+    <div class="ui-demo-row ui-mt-3">
       {% for state in demo.connection_states %}{{ ui.badge(state | connection_view) }}{% endfor %}
     </div>
-    <div class="ui-demo-row" style="margin-top: var(--s-3)">
+    <div class="ui-demo-row ui-mt-3">
       {#- 已下载内容 的打包徽章是派生词表：由「有没有 CBZ、有没有打包任务」推出来，
           `status_view` 认不出这些码，因此这里传入解析好的视图而不是字符串。 -#}
       {% for view in demo.downloaded_pack_views %}{{ ui.badge(view) }}{% endfor %}
@@ -83,7 +83,7 @@
         <button class="ui-btn" data-variant="ghost" type="button">幽灵</button>
         <button class="ui-btn" data-variant="danger" type="button">危险</button>
       </div>
-      <div class="ui-demo-row" style="margin-top: var(--s-3)">
+      <div class="ui-demo-row ui-mt-3">
         <button class="ui-btn" data-size="sm" type="button">小号</button>
         <button class="ui-btn" data-size="icon" type="button" aria-label="更多">⋯</button>
         <button class="ui-btn" type="button" disabled>禁用</button>
@@ -95,7 +95,7 @@
         <input class="ui-input" id="demo-input" type="search" placeholder="输入后按回车">
         <small>聚焦时应有可见的 2px 焦点环。</small>
       </div>
-      <div class="ui-field" style="margin-top: var(--s-4)">
+      <div class="ui-field ui-mt-4">
         <label for="demo-select">来源</label>
         <select class="ui-select" id="demo-select">
           {% for state in demo.providers %}<option>{{ state | provider_label }}</option>{% endfor %}
@@ -166,12 +166,12 @@
   <h2 class="ui-section-title" id="s-overlay">抽屉与对话框</h2>
   <div class="ui-panel ui-demo-row">
     {% call ui.drawer("demo-drawer", "打开详情抽屉") %}
-      <p class="ui-subtitle" style="margin-top: 0">抽屉里放候选详情、日志或表单。Esc 关闭，打开时焦点移入，遮罩可点。</p>
-      <div class="ui-field" style="margin-top: var(--s-4)">
+      <p class="ui-subtitle ui-mt-0">抽屉里放候选详情、日志或表单。Esc 关闭，打开时焦点移入，遮罩可点。</p>
+      <div class="ui-field ui-mt-4">
         <label for="demo-drawer-note">备注</label>
         <textarea class="ui-textarea" id="demo-drawer-note" rows="3"></textarea>
       </div>
-      <div class="ui-demo-row" style="margin-top: var(--s-4)">
+      <div class="ui-demo-row ui-mt-4">
         <button class="ui-btn" data-variant="primary" type="button">保存</button>
       </div>
     {% endcall %}
@@ -199,13 +199,13 @@
       {{ ui.skeleton("text", 1, "45%") }}
     </div>
   </div>
-  <div style="margin-top: var(--s-4)">{{ ui.skeleton_cards(4) }}</div>
+  <div class="ui-mt-4">{{ ui.skeleton_cards(4) }}</div>
 </section>
 
 <section class="ui-section" aria-labelledby="s-empty">
   <h2 class="ui-section-title" id="s-empty">空状态</h2>
   {% call ui.empty_state("暂无待审核候选", "新抓取到的漫画会出现在这里") %}
-    <button class="ui-btn" data-size="sm" type="button" style="margin-top: var(--s-2)">立即抓取</button>
+    <button class="ui-btn ui-mt-2" data-size="sm" type="button">立即抓取</button>
   {% endcall %}
 </section>
 {% endblock %}

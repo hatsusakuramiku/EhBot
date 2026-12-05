@@ -60,9 +60,7 @@
         按 Telegram Chat ID 建立白名单项。频道与群组是负数 ID，私聊是正数；
         不知道 ID 就从登录的用户账户里读一遍。
       </p>
-      <form class="ui-form" method="post"
-            action="{{ url_for('browse_telegram_dialogs') }}"
-            style="margin-top: var(--s-3)">
+      <form class="ui-form ui-mt-3" method="post" action="{{ url_for('browse_telegram_dialogs') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="ui-field">
           <label for="dialog-account">读取会话的 TG 用户账号</label>
@@ -93,15 +91,13 @@
           <input type="hidden" name="account_id" value="{{ dialogs[0].account_id or '' }}">
           <input type="hidden" name="idempotency_key" value="{{ source_command_key }}-add">
         </form>
-        <div style="max-height: 18rem; overflow: auto; margin-top: var(--s-4)">
+        <div class="ui-scroll-18 ui-mt-4">
           {% for dialog in dialogs %}
             {#- One form per row, so «填入表单» is a real submit and the page
                 works with no JavaScript at all. `kind` carries the stored
                 source type, which is why a group posts `CHANNEL`. -#}
             {% for kind in dialog_kinds if kind.code == dialog.kind %}
-              <form class="ui-record" method="post"
-                    action="{{ url_for('select_telegram_dialog') }}"
-                    style="margin-top: var(--s-2)">
+              <form class="ui-record ui-mt-2" method="post" action="{{ url_for('select_telegram_dialog') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="source_type" value="{{ kind.source_type }}">
                 <input type="hidden" name="chat_id" value="{{ dialog.chat_id }}">
@@ -129,7 +125,7 @@
             {% endfor %}
           {% endfor %}
         </div>
-        <div class="ui-form-actions" style="margin-top: var(--s-3)">
+        <div class="ui-form-actions ui-mt-3">
           <button class="ui-btn" data-variant="primary" data-size="sm"
                   type="submit" form="dialog-batch-add">批量添加选中会话</button>
         </div>
@@ -138,8 +134,7 @@
         </small>
       {% endif %}
 
-      <form class="ui-form" method="post" data-source-form="new" {% if source_draft and prefill %}data-dirty="true"{% endif %} action="{{ url_for('configure_source') }}"
-            style="margin-top: var(--s-4)">
+      <form class="ui-form ui-mt-4" method="post" data-source-form="new" {% if source_draft and prefill %}data-dirty="true"{% endif %} action="{{ url_for('configure_source') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="expected_revision" value="{{ prefill.expected_revision if prefill and prefill.expected_revision is defined else 0 }}">
         <input type="hidden" name="idempotency_key" value="{{ prefill.idempotency_key if prefill and prefill.idempotency_key is defined else source_command_key ~ '-save' }}">
@@ -235,7 +230,7 @@
   <div class="ui-settings-col">
     <section class="ui-panel">
       <div class="ui-record-head">
-        <h2 class="ui-section-title" style="margin: 0">已配置来源</h2>
+        <h2 class="ui-section-title ui-m0">已配置来源</h2>
         <span class="ui-record-meta">{{ sources|length }} 项</span>
       </div>
 
@@ -313,8 +308,7 @@
       {% endif %}
 
       {% for source in sources %}
-        <form class="ui-record" method="post" data-source-form="row-{{ source.source_id }}" action="{{ url_for('configure_source') }}"
-              style="margin-top: var(--s-4)">
+        <form class="ui-record ui-mt-4" method="post" data-source-form="row-{{ source.source_id }}" action="{{ url_for('configure_source') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="expected_revision" value="{{ source.revision }}">
           <input type="hidden" name="idempotency_key" value="{{ source_command_key }}-{{ source.source_id }}">

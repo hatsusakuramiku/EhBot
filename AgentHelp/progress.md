@@ -8199,3 +8199,14 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 **Tests.** `tests/integration/test_queue_steps_metrics.py`：十次已知时长（1–9 秒 + 100 秒离群）算出 p50≈5s、p90≈9s、p99≈100s；48 小时前的步骤不计入；没有步骤时返回空列表。**3 条通过**，连同可观测性与活动页共 37 条相关用例。
 
 **Verification.** 版本保持 `0.3.0rc14`，schema 不变（本阶段无迁移），不推送、不打 tag。
+## R115 — 内联样式清零（0.3.0rc14 / schema049，2026-12-06）
+
+**Scope.** R110 未完成清单第四项里可验证的那部分。模板里有 128 处 `style="..."`，其中 120 处是 `margin-top: var(--s-4)` 这类「样式表本来就有令牌」的间距——写在模板里等于把样式表看不见的第二套排版规则散在每个页面里。
+
+**做法.** `ui.css` 新增 `@layer utilities`，只写实际出现过的模式（`ui-m0`、`ui-mt-2/3/4/5`、`ui-mb-4/5`、`ui-flush-list`、`ui-nested-list(-sm)`、`ui-flush-input`、`ui-breakable`、`ui-pre-wrap`、`ui-items-start`、`ui-scroll-16/18`、`ui-label-block`、`ui-hint-tight`），一个脚本把 120 处改写为 class（已带 `class` 的合并、没有的新增），另外 7 处一次性模式也登记成类。**结果：0 处**，唯一保留的是 `ui.skeleton(width=...)` 的运行时宽度——那是调用方传入的任意值，没有任何类能表达，测试里作为唯一白名单项写明。
+
+**守卫.** `test_ui_shell` 新增 `test_no_template_carries_an_inline_style`：扫全部模板，出现 `style="` 即失败，白名单只有骨架屏那一行。这样下一个人加回一处会立刻红。
+
+**没做的两项与原因.** 标签右键菜单的 Popover/锚点定位、HTMX 交换的视图过渡：前者只能靠 `tests/web/*.cjs`（jsdom）验证，而这份 checkout 里没有 jsdom、容器调用又被沙箱拒绝，改一个正在工作的菜单等于用未验证的换已验证的；后者是纯视觉，且 `realtime.js` 里滚动/焦点恢复是承重的，值得独立一期。两条都写进 `progress.md` 的未完成清单，不再算「顺手做了」。
+
+**Verification.** UI 七文件批次 287 条通过（外壳、候选、已下载、设置、作品详情、活动、认证），CSS 花括号 409/409 平衡。版本保持 `0.3.0rc14`，无迁移，不推送、不打 tag。

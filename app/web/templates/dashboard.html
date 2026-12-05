@@ -39,7 +39,7 @@
 {% call ui.callout("有 " ~ attention.total ~ " 项任务需要处理", tone="danger", role="alert") %}
   <span class="ui-callout-items">
     {% for entry in attention.reasons %}
-      {{ ui.badge(entry.reason) }}<span class="ui-hint" style="margin: 0">{{ entry.count }}</span>
+      {{ ui.badge(entry.reason) }}<span class="ui-hint ui-m0">{{ entry.count }}</span>
     {% endfor %}
   </span>
   <span class="ui-callout-actions">
@@ -97,7 +97,7 @@
       <span class="ui-record-badges">{{ ui.badge(connections.exhentai.state | connection_view) }}</span>
     </div>
   </div>
-  <div class="ui-form-actions" style="margin-top: var(--s-3)">
+  <div class="ui-form-actions ui-mt-3">
     <a class="ui-btn" data-size="sm" href="{{ url_for('settings_section', section='connections') }}">管理连接</a>
   </div>
 </section>

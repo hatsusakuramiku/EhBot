@@ -46,9 +46,7 @@
         排在前面的先决定（想先驳回就给驳回规则更小的优先级）。未命中的候选始终保留人工审核。
         没有画廊 ID 的候选不会被任何规则处理（无法识别重复作品），只能人工审核；试跑也不统计它们。保存前请先试跑。
       </p>
-      <form class="ui-form" method="post" action="{{ url_for('save_auto_approval_rule') }}"
-            data-rule-editor data-rule-command data-settings-action="rule-auto-approval-editor"
-            {% if rule_draft and rule_draft.action == 'save' %}data-dirty="true"{% endif %} style="margin-top: var(--s-4)">
+      <form class="ui-form ui-mt-4" method="post" action="{{ url_for('save_auto_approval_rule') }}" data-rule-editor data-rule-command data-settings-action="rule-auto-approval-editor" {% if rule_draft and rule_draft.action == 'save' %}data-dirty="true"{% endif %}>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {{ rule_command_fields(edit_rule, rule_current) }}
         {#- Present only when editing, so the same endpoint inserts or updates
@@ -155,7 +153,7 @@
           命中后将会{{ dry_run.action_view.label }}。试跑不写入任何数据，也不会触发下载。
         </p>
         {% if dry_run.hits %}
-          <ul class="ui-form" style="margin: var(--s-4) 0 0; padding-left: var(--s-5)">
+          <ul class="ui-form ui-nested-list">
             {% for hit in dry_run.hits %}
               <li>
                 <a href="{{ hit.href }}">{{ hit.title or "未命名候选" }}</a>
@@ -176,14 +174,13 @@
   <div class="ui-settings-col">
     <section class="ui-panel">
       <div class="ui-record-head">
-        <h2 class="ui-section-title" style="margin: 0">已保存规则</h2>
+        <h2 class="ui-section-title ui-m0">已保存规则</h2>
         <span class="ui-record-meta">{{ rules|length }} 项</span>
       </div>
       {% for rule in rules %}
         {#- `data-selected` marks the rule currently loaded in the editor, so an
             operator scrolling the list can see which row the form belongs to. -#}
-        <article class="ui-record" style="margin-top: var(--s-4)"
-                 {% if edit_rule_id == rule.rule_id %}data-selected="true"{% endif %}>
+        <article class="ui-record ui-mt-4" {% if edit_rule_id == rule.rule_id %}data-selected="true"{% endif %}>
           <div class="ui-record-head">
             <span class="ui-record-title">{{ rule.name }}</span>
             <span class="ui-record-meta">优先级 {{ rule.priority }} · 版本 {{ rule.version }}</span>
