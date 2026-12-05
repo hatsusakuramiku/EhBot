@@ -8046,3 +8046,23 @@ The settings page exposes 「种子并发数」 with the same bounds. Newly adde
 **Tests.** `tests/integration/test_queue_observability.py` seeds 120 queued rows and asserts the snapshot reports 120 while the list stays capped; asserts the metrics endpoint carries the same figures; asserts an open `queue_waits` row appears in both reads; asserts the read model opens at most three connections for forty jobs (a per-row read would be forty); and asserts, through `EXPLAIN QUERY PLAN`, that the claim and the activity list no longer `SCAN download_jobs` and that the claim no longer sorts in a temp b-tree. **7 passed.**
 
 **Verification.** A 9-file regression batch (activity web, v1, API domains, downloads, queue budgets, worker sessions, v2 tasks, UI shell, the new file) is green. Version stays `0.3.0rc14`; schema `044`; no push, tag or release. Step timings and throughput percentiles wait for `queue_steps` in R108.
+## R108 — 状态机硬化：收尾操作、停止期限与步骤耗时（0.3.0rc14 / schema045，2026-12-05）
+
+**Scope.** `QUEUE_V3_PROPOSAL.md` §3–4, the part that turns 「有进无出」 into 「有出口」. It is not the full scheduler收编 the proposal sketched: the eleven background loops stay where they are, and the reasons are at the end.
+
+**The four dead ends.** `queue_operations` had four queries filtering `status NOT IN ('COMPLETED','FAILED')` while nothing ever wrote `FAILED`: `operation_error()` set `error_code` and left the status at PENDING, so a wedged stop was retried every second forever and `OPERATION_IN_PROGRESS` refused every later command on that task -- including the retry that would have fixed it. Now:
+
+* a failed attempt increments `attempts`, stores `next_retry_at` on a 30/120/600 schedule and only becomes due again after it (`pending_operations` filters on it, backed by a partial index);
+* the fifth failure records `status='FAILED'` with its last error code, which drops the task out of the 「有未完成操作」 check, so the operator can act on it again;
+* every operation gets `deadline_at = now + 180s` when it is created. `expire_overdue_operations()` runs at the top of the operation pass: an overdue stop is recorded `STOP_UNCONFIRMED`, the job goes CANCELLED, its open attempt is closed, the candidate returns to APPROVED and the work slot is released. The execution is still asked to exit; only the *record* stops claiming progress;
+* `POST /api/v1/jobs/{id}/release` (and the activity row's 「强制释放」, behind a confirmation) does the same thing on the operator's explicit say-so and records `FORCE_RELEASED` with the operator's name, so the two paths are distinguishable in the audit.
+
+**Crash-loop backoff.** A reclaimed job used to go straight back to PENDING, so a job that killed its execution on every claim spent its three-interruption recovery budget in about three seconds. Requeueing now writes `retry_at = now + 60/300/900s` (by recovery count) and the claim honours it. A job nothing has interrupted still has `retry_at = NULL` and is claimed immediately.
+
+**Step timings.** `queue_steps` (migration 045) records one row per actual transfer: `task_id`, `attempt_id`, step name, start, finish and the job's final state as the step outcome. `_execute_attempt` opens it before the provider runs and closes it in a `finally`, so a crashed attempt still leaves a closed step with the state the queue recorded. That is what R107's metrics could not answer and what step percentiles will read.
+
+**Tests.** `tests/integration/test_queue_supervision.py` covers the backoff (not due → excluded, then due), the fifth failure unblocking the task, a deadline expiring into CANCELLED + APPROVED + a free slot, a manual release (including the revision bump) and its refusal on a non-stopping job, the reclaim backoff (claimed only after it elapses) and one step row per delivery with its outcome. **7 passed.**
+
+**Verification.** A ten-file regression batch across queue budgets, worker sessions, downloads, activity, page-count confirmation, API domains, v2 tasks, observability, the artifact pipeline and the queue-control contracts. Linux container run of the queue files green. Version stays `0.3.0rc14`; schema `045`; no push, tag or release.
+
+**Why not the supervisor yet.** The proposal's `app/runtime/supervisor.py` was meant to收编 the eleven `asyncio.create_task` loops into one registry with per-job backoff. Doing that in the same commit as the state-machine changes would make the diff untestable by inspection, and the loops' intervals are each load-bearing (1 s queue operation pass, 15 s torrent poll, 30 min sweep). The registry is the first item of R109's scope now, where it can be judged on its own.

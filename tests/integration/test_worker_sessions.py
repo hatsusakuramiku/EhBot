@@ -50,6 +50,12 @@ os._exit(75)
         service = DownloadService(db, tmp_path / 'work') if kind == 'DOWNLOAD' else packer(db, tmp_path)
         count = await (service.reclaim_expired_leases() if kind == 'DOWNLOAD' else service.reclaim_running_jobs())
         assert count == 1
+        if kind == 'DOWNLOAD':
+            # R108: the requeue carries a backoff. This test is about the
+            # successor attempt, so the wait is skipped rather than waited out.
+            with db.connection() as c:
+                c.execute("UPDATE download_jobs SET retry_at = datetime('now', '-1 second')"
+                          " WHERE state = 'PENDING'")
         successor = service._claim_pending_job_sync()
         assert successor['attempt_id'] != old_attempt
         assert successor['worker_session_id'] == restarted.session_id
@@ -304,6 +310,12 @@ async def test_repeated_orphan_recovery_is_bounded_until_explicit_retry(tmp_path
             with db.connection() as c:
                 c.execute("UPDATE download_jobs SET lease_expires_at = datetime('now', '-1 minute') WHERE id = ?", (job['job_id'],))
             assert await (service.reclaim_expired_leases() if kind == 'DOWNLOAD' else service.reclaim_running_jobs()) == 1
+            if kind == 'DOWNLOAD':
+                # R108: skip the crash-loop backoff; the budget is what is under
+                # test, not how long it takes to spend.
+                with db.connection() as c:
+                    c.execute("UPDATE download_jobs SET retry_at = datetime('now', '-1 second')"
+                              " WHERE id = ?", (job['job_id'],))
         with db.connection() as c:
             assert c.execute('SELECT state, error_code, recovery_count FROM download_jobs WHERE id = ?', (job['job_id'],)).fetchone() == (
                 'FAILED' if kind == 'DOWNLOAD' else 'CONVERSION_FAILED', 'WORKER_RECOVERY_EXHAUSTED', 4)

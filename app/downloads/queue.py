@@ -45,6 +45,19 @@ def task_snapshot(connection, job_id: int) -> dict:
     return dict(zip(("task_id", "revision", "generation", "attempt_id", "state"), row))
 
 
+#: How many times one收尾 operation may fail before it is recorded as FAILED.
+#: The backoff between attempts is the tuple below, capped at its last value --
+#: an operation that cannot stop an execution is usually waiting on that
+#: execution, so retrying harder than this only fills the log.
+MAX_OPERATION_ATTEMPTS = 5
+OPERATION_BACKOFF_SECONDS: tuple[int, ...] = (30, 120, 600)
+
+#: How long a stop may stay unconfirmed before the queue stops pretending it is
+#: in progress (R108). The worker asks its execution to exit; if the process is
+#: wedged, the slot must not stay taken forever.
+STOP_DEADLINE_SECONDS = 180
+
+
 class QueueControl:
     def __init__(self, database: Database, *, switch_preflight=None) -> None:
         self._database = database
@@ -54,21 +67,153 @@ class QueueControl:
         return await asyncio.to_thread(self._get_task_sync, task_id)
 
     def pending_operations(self) -> list[dict]:
+        """Operations that are due now.
+
+        `next_retry_at` is the backoff; a failed attempt used to be retried once
+        a second forever, which is why a wedged stop looked like a live one.
+        """
         with self._database.connection() as connection:
             connection.row_factory = sqlite3.Row
             return [dict(row) for row in connection.execute(
                 "SELECT o.*, t.provider FROM queue_operations o "
                 "JOIN queue_tasks t ON t.task_id = o.task_id "
-                "WHERE o.status NOT IN ('COMPLETED', 'FAILED') ORDER BY o.created_at, o.operation_id"
+                "WHERE o.status = 'PENDING' "
+                "AND (o.next_retry_at IS NULL OR o.next_retry_at <= CURRENT_TIMESTAMP) "
+                "ORDER BY o.created_at, o.operation_id"
             )]
 
-    def operation_error(self, operation_id: str, code: str) -> None:
-        """An unconfirmed stop remains retryable and keeps its work slot."""
+    def expire_overdue_operations(self, *, limit: int = 20) -> list[dict]:
+        """Give up on stops that outlived their deadline, and free their slots.
+
+        Returns what was abandoned so the caller can log it. The job goes
+        CANCELLED rather than staying in STOPPING: the operator asked for it to
+        stop, the stop could not be confirmed, and holding the work slot for a
+        process that is not answering helps nobody. The execution is still
+        asked to exit by the worker on the next pass -- this only stops the
+        *record* from claiming progress.
+        """
         with self._database.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT operation_id, task_id, legacy_job_id, candidate_id, action "
+                "FROM queue_operations WHERE status = 'PENDING' "
+                "AND deadline_at IS NOT NULL AND deadline_at <= CURRENT_TIMESTAMP "
+                "LIMIT ?",
+                (limit,),
+            ).fetchall()
+            for operation_id, task_id, job_id, candidate_id, action in rows:
+                connection.execute(
+                    "UPDATE queue_operations SET status = 'FAILED', error_code = ?, "
+                    "error_detail = 'stop deadline expired', updated_at = CURRENT_TIMESTAMP "
+                    "WHERE operation_id = ?",
+                    ("STOP_UNCONFIRMED", operation_id),
+                )
+                connection.execute(
+                    "UPDATE download_jobs SET state = 'CANCELLED', error_code = ?, "
+                    "error_message = '停止未在限期内确认，已释放作品槽；请核对执行是否真的退出', "
+                    "lease_owner = NULL, lease_expires_at = NULL, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ?",
+                    ("STOP_UNCONFIRMED", job_id),
+                )
+                connection.execute(
+                    "UPDATE queue_attempts SET status = 'CANCELLED', finished_at = CURRENT_TIMESTAMP "
+                    "WHERE task_id = ? AND finished_at IS NULL",
+                    (task_id,),
+                )
+                connection.execute(
+                    "UPDATE candidates SET status = 'APPROVED', filter_reason = '', "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'PROCESSING'",
+                    (candidate_id,),
+                )
+            return [
+                {
+                    "operation_id": row[0],
+                    "task_id": row[1],
+                    "job_id": row[2],
+                    "candidate_id": row[3],
+                    "action": row[4],
+                }
+                for row in rows
+            ]
+
+    def release(self, job_id: int, *, operator: str) -> dict:
+        """Force a stuck stop to end, at the operator's explicit request.
+
+        The deadline above is the automatic version; this is the one an operator
+        presses when they have checked that the execution is really gone. It is
+        recorded with the same `STOP_UNCONFIRMED` code, because the queue's
+        knowledge is the same either way -- only the decision differs.
+        """
+        with self._database.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT task_id, candidate_id, state FROM download_jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+            if row is None:
+                raise DownloadError("JOB_NOT_FOUND", "下载任务不存在")
+            task_id, candidate_id, state = row
+            if state != "STOPPING":
+                raise DownloadError("JOB_NOT_STOPPING", "只有正在停止的任务可以强制释放")
             connection.execute(
-                "UPDATE queue_operations SET error_code = ?, updated_at = CURRENT_TIMESTAMP "
-                "WHERE operation_id = ? AND status NOT IN ('COMPLETED', 'FAILED')",
-                (code, operation_id),
+                "UPDATE queue_operations SET status = 'FAILED', error_code = ?, "
+                "error_detail = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE task_id = ? AND status = 'PENDING'",
+                ("FORCE_RELEASED", f"released by {operator}", task_id),
+            )
+            connection.execute(
+                "UPDATE download_jobs SET state = 'CANCELLED', error_code = ?, "
+                "error_message = ?, lease_owner = NULL, lease_expires_at = NULL, "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                ("FORCE_RELEASED", f"操作员 {operator} 强制释放了作品槽", job_id),
+            )
+            connection.execute(
+                "UPDATE queue_attempts SET status = 'CANCELLED', finished_at = CURRENT_TIMESTAMP "
+                "WHERE task_id = ? AND finished_at IS NULL",
+                (task_id,),
+            )
+            connection.execute(
+                "UPDATE candidates SET status = 'APPROVED', filter_reason = '', "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'PROCESSING'",
+                (candidate_id,),
+            )
+            connection.execute(
+                "UPDATE queue_tasks SET revision = revision + 1 WHERE task_id = ?",
+                (task_id,),
+            )
+        return {"job_id": job_id, "task_id": task_id, "action": "release"}
+
+    def operation_error(self, operation_id: str, code: str) -> None:
+        """Record a failed attempt, back off, and give up after five.
+
+        The old version only wrote `error_code`: the status stayed PENDING, the
+        processor retried every second, and `OPERATION_IN_PROGRESS` refused
+        every later command on the task. A FAILED operation is excluded from
+        that check, which is what makes a stuck task editable again.
+        """
+        with self._database.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT attempts FROM queue_operations WHERE operation_id = ? AND status = 'PENDING'",
+                (operation_id,),
+            ).fetchone()
+            if row is None:
+                return
+            attempts = int(row[0]) + 1
+            if attempts >= MAX_OPERATION_ATTEMPTS:
+                connection.execute(
+                    "UPDATE queue_operations SET status = 'FAILED', attempts = ?, error_code = ?, "
+                    "error_detail = 'retry budget exhausted', updated_at = CURRENT_TIMESTAMP "
+                    "WHERE operation_id = ?",
+                    (attempts, code, operation_id),
+                )
+                return
+            delay = OPERATION_BACKOFF_SECONDS[min(attempts - 1, len(OPERATION_BACKOFF_SECONDS) - 1)]
+            connection.execute(
+                "UPDATE queue_operations SET attempts = ?, error_code = ?, "
+                "next_retry_at = datetime('now', ?), updated_at = CURRENT_TIMESTAMP "
+                "WHERE operation_id = ?",
+                (attempts, code, f"+{delay} seconds", operation_id),
             )
 
     def finish_operation(self, operation: dict, *, replacement_details=None, connection=None) -> None:
@@ -562,9 +707,11 @@ class QueueControl:
         operation_id = uuid4().hex
         connection.execute(
             "INSERT INTO queue_operations(operation_id, task_id, attempt_id, generation, "
-            "legacy_job_id, candidate_id, action, params_json, resource_json) "
-            "SELECT ?, task_id, ?, ?, id, candidate_id, ?, ?, details_json FROM download_jobs WHERE id = ?",
+            "legacy_job_id, candidate_id, action, params_json, resource_json, deadline_at) "
+            "SELECT ?, task_id, ?, ?, id, candidate_id, ?, ?, details_json, "
+            "datetime('now', ?) FROM download_jobs WHERE id = ?",
             (operation_id, current["attempt_id"], current["generation"], action,
-             json.dumps(params, separators=(",", ":")), job_id),
+             json.dumps(params, separators=(",", ":")),
+             f"+{STOP_DEADLINE_SECONDS} seconds", job_id),
         )
         return operation_id

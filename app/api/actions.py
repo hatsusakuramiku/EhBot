@@ -70,6 +70,9 @@ JOB_ACTION_PRIORITY = "priority"
 #: R104: answer the preview-page count question. Takes the two numbers it is
 #: answering, so a stale page cannot confirm a different mismatch.
 JOB_ACTION_CONFIRM_PAGES = "confirm-pages"
+#: R108: end a stop that never confirmed, after the operator has checked that
+#: the execution is really gone.
+JOB_ACTION_RELEASE = "release"
 
 BATCH_JOB_ACTIONS: frozenset[str] = frozenset(JOB_ACTIONS) | {
     JOB_ACTION_SWITCH_SOURCE,
@@ -508,6 +511,12 @@ async def apply_job_command(request: Request, job_id: int, action: str, payload:
         params["expected"] = _required_count(payload, "expected")
         # Recorded on the wait row, so the audit says who answered the question.
         params["operator"] = await deps.operator_name(request)
+    elif action == JOB_ACTION_RELEASE:
+        result = await deps.download_service(request).release_job(
+            job_id, operator=await deps.operator_name(request)
+        )
+        _publish(request, EVENT_DOWNLOAD, job_id=result["job_id"])
+        return result
     elif action not in JOB_ACTIONS:
         raise ApiError("ACTION_UNKNOWN", "未知的任务动作", details={"allowed": sorted(JOB_ACTIONS)})
     try:

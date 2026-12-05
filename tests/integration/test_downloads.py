@@ -578,7 +578,16 @@ class TestReclaimingAnAbandonedLease:
         assert job_state(database, job_id) == DOWNLOAD_STATE_PENDING
         candidate = await database.get_candidate(candidate_id)
         assert candidate.status == "APPROVED"
-        # The point of the reclaim: the worker can pick it up again.
+        # R108: the requeue carries a backoff, so the reclaim does not turn a
+        # crash loop into a once-a-second one. Once it elapses the worker takes
+        # the job again -- which is the point of the reclaim.
+        assert service._claim_pending_job_sync() is None  # noqa: SLF001
+        with database._connect() as connection:  # noqa: SLF001
+            connection.execute(
+                "UPDATE download_jobs SET retry_at = datetime('now', '-1 second') "
+                "WHERE id = ?",
+                (job_id,),
+            )
         assert service._claim_pending_job_sync() is not None  # noqa: SLF001
 
     @pytest.mark.asyncio

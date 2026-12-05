@@ -395,6 +395,8 @@ def job_summary(job: Any) -> dict[str, Any]:
             "cancel": job.is_cancellable,
             # R104: the job stopped on a question only a person can answer.
             "confirm_pages": bool(job.page_count_wait),
+            # R108: a stop that never confirmed can be released by hand.
+            "release": job.state == "STOPPING",
         },
         # The two numbers the question is about, so a row can print them.
         "page_count": job.page_count_wait,

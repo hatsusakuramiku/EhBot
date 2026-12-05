@@ -79,6 +79,24 @@ def _file_size(path: Path) -> int:
         return 0
 
 
+#: How long an interrupted job waits before it may be claimed again, by recovery
+#: number (the fourth interruption fails the job instead). Spreading the retries
+#: out is what turns a crash loop from a once-a-second event into a once every
+#: few minutes one -- the recovery budget was always three, but it used to be
+#: spent in three seconds.
+RECLAIM_BACKOFF_SECONDS: tuple[int, ...] = (60, 300, 900)
+
+
+def _reclaim_backoff(connection, job_id: int) -> str:
+    """The `retry_at` a requeued job gets, derived from its recovery count."""
+    row = connection.execute(
+        "SELECT recovery_count FROM download_jobs WHERE id = ?", (job_id,)
+    ).fetchone()
+    count = int(row[0]) if row and row[0] is not None else 1
+    index = min(max(count - 1, 0), len(RECLAIM_BACKOFF_SECONDS) - 1)
+    return f"+{RECLAIM_BACKOFF_SECONDS[index]} seconds"
+
+
 class DownloadService:
     def __init__(
         self,
@@ -752,11 +770,23 @@ class DownloadService:
                 reclaimed += 1
                 exhausted = record_interruption(connection, job_id)
                 connection.execute("DELETE FROM queue_remote_resources WHERE task_id = ?", (current["task_id"],))
+                # R108: an interrupted job waits before it is handed out again.
+                # Without this a job that kills its execution on every claim was
+                # retried once a second until the recovery budget ran out; the
+                # budget is still three, but the three are now spread over
+                # minutes rather than seconds.
+                backoff = None if exhausted else _reclaim_backoff(connection, job_id)
                 connection.execute(
                     "UPDATE download_jobs SET state = ?, lease_owner = NULL, "
-                    "lease_expires_at = NULL, retry_at = NULL, "
+                    "lease_expires_at = NULL, "
+                    "retry_at = CASE WHEN ? IS NULL THEN NULL ELSE datetime('now', ?) END, "
                     "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (DOWNLOAD_STATE_FAILED if exhausted else DOWNLOAD_STATE_PENDING, int(job_id)),
+                    (
+                        DOWNLOAD_STATE_FAILED if exhausted else DOWNLOAD_STATE_PENDING,
+                        backoff,
+                        backoff,
+                        int(job_id),
+                    ),
                 )
                 # Guarded by status so a candidate an operator has since moved
                 # on -- rejected it, or approved another source -- is not
@@ -790,9 +820,25 @@ class DownloadService:
             task.cancel()
         await asyncio.shield(asyncio.gather(task, return_exceptions=True))
 
+    async def release_job(self, job_id: int, *, operator: str) -> dict:
+        """Force a stuck stop to end (R108), at the operator's request."""
+        return await run_sync(self._queue_control.release, job_id, operator=operator)
+
     async def process_operations(self) -> int:
         """Execute durable stop intentions; unconfirmed resources keep their slot."""
         completed = 0
+        # R108: a stop that outlived its deadline is recorded as abandoned before
+        # anything else runs, so a wedged execution stops looking like progress.
+        expired = await run_sync(self._queue_control.expire_overdue_operations)
+        for entry in expired:
+            logging.getLogger(__name__).warning(
+                "queue_operation_expired operation=%s action=%s job=%s",
+                entry["operation_id"],
+                entry["action"],
+                entry["job_id"],
+                extra={"error_code": "STOP_UNCONFIRMED"},
+            )
+            self._announce(entry["job_id"], entry["candidate_id"])
         async with self._operation_lock:
             for operation in await run_sync(self._queue_control.pending_operations):
                 try:
@@ -969,6 +1015,11 @@ class DownloadService:
 
     async def _execute_attempt(self, job: dict) -> bool:
         with execution_scope(self._database.path, job) as execution, track_execution(self._database, job):
+            # R108: one step row per actual transfer, so a duration is a
+            # subtraction rather than an inference from two log lines. The step
+            # closes with the job's own final state, which is what makes
+            # 「这一步花了多久、停在哪」 answerable from the database.
+            step_id = await run_sync(self._start_step_sync, job, "transfer")
             try:
                 await run_sync(self._check_execution_sync, execution)
                 return await self._process_claimed_job(job)
@@ -976,6 +1027,35 @@ class DownloadService:
                 if str(exc) not in STALE_EXECUTION_ERRORS:
                     raise
                 return True
+            finally:
+                try:
+                    await run_sync(self._finish_step_sync, step_id, job["job_id"])
+                except sqlite3.IntegrityError:
+                    # The execution was revoked while this delivery ran, so the
+                    # step's own write is rejected by the same guard that
+                    # rejected the delivery. Bookkeeping must not become a
+                    # worker crash; the step keeps its start time and the job
+                    # row already says what happened.
+                    pass
+
+    def _start_step_sync(self, job: dict, step: str) -> str:
+        step_id = uuid4().hex
+        with self._database.connection() as connection:
+            connection.execute(
+                "INSERT INTO queue_steps(step_id, task_id, attempt_id, step, status) "
+                "VALUES(?, ?, ?, ?, 'RUNNING')",
+                (step_id, job["task_id"], job.get("attempt_id"), step),
+            )
+        return step_id
+
+    def _finish_step_sync(self, step_id: str, job_id: int) -> None:
+        with self._database.connection() as connection:
+            connection.execute(
+                "UPDATE queue_steps SET status = COALESCE((SELECT state FROM download_jobs "
+                "WHERE id = ?), 'UNKNOWN'), finished_at = CURRENT_TIMESTAMP "
+                "WHERE step_id = ? AND finished_at IS NULL",
+                (job_id, step_id),
+            )
 
     def _check_execution_sync(self, execution) -> None:
         with self._database.connection() as connection:
@@ -1108,6 +1188,10 @@ class DownloadService:
                 + ",".join("?" for _ in SUPPORTED_PROVIDERS)
                 + ") AND (? = 1 OR provider <> 'EH_TORRENT') "
                 "AND candidate_id NOT IN (SELECT candidate_id FROM queue_blocked_candidates) "
+                # R108: a job requeued after a crash waits out its backoff. The
+                # column was written as NULL everywhere before, so this clause
+                # changes nothing for a job nothing has interrupted.
+                "AND (retry_at IS NULL OR retry_at <= CURRENT_TIMESTAMP) "
                 "ORDER BY priority, id LIMIT 1",
                 (DOWNLOAD_STATE_PENDING, *SUPPORTED_PROVIDERS, int(remote_slot)),
             ).fetchone()

@@ -139,6 +139,16 @@
                       formaction=job_base ~ "/cancel",
                       size="sm", key=job.job_id) }}
         {% endif %}
+        {#- R108: the stop never confirmed. Released only after the operator has
+            checked that the execution is actually gone -- the queue cannot tell
+            a wedged process from a slow one, so it asks. -#}
+        {% if job.actions.release %}
+        {{ ui.confirm("强制释放", "强制释放这个作品槽",
+                      "停止请求在期限内没有得到确认。确认执行已经退出后再释放：任务会立即取消、作品槽解开，可能残留的文件由执行方自己收尾。",
+                      confirm_label="确认释放", form="queue-batch",
+                      formaction=job_base ~ "/release",
+                      size="sm", key=job.job_id) }}
+        {% endif %}
       </div>
     </td>
     {% endif %}

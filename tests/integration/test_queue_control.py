@@ -30,7 +30,7 @@ def database(tmp_path):
     return db
 
 
-def pending(db, provider='TELEGRAM'):
+def pending(db, provider='TELEGRAPH'):
     with db.connection() as c:
         return c.execute(
             "INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state) VALUES(1, ?, ?, 'PENDING')",
@@ -48,7 +48,7 @@ def test_same_work_different_sources_cannot_enqueue_together(database, tmp_path)
     services = [DownloadService(database, tmp_path)] * 2
     def enqueue(index):
         try:
-            return services[index]._enqueue_sync(1, ('TELEGRAM', 'TELEGRAPH')[index], str(index), '{}')
+            return services[index]._enqueue_sync(1, ('TELEGRAPH', 'TELEGRAPH')[index], str(index), '{}')
         except DownloadError as exc:
             return exc.code
     with ThreadPoolExecutor(2) as pool:
@@ -199,7 +199,7 @@ def test_old_receipt_is_retained_until_its_operation_finishes(database, tmp_path
         c.execute("UPDATE queue_command_receipts SET created_at = datetime('now', '-8 days')")
         c.execute("INSERT INTO candidates(id, status) VALUES(2, 'APPROVED')")
         second = c.execute("INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state) "
-                           "VALUES(2, 'second', 'TELEGRAM', 'PENDING')").lastrowid
+                           "VALUES(2, 'second', 'TELEGRAPH', 'PENDING')").lastrowid
     asyncio.run(service.command(second, 'pause', **observed(database, second)))
     assert asyncio.run(service.command(job_id, 'cancel', **draft)) == result
     with database.connection() as c:
@@ -322,7 +322,7 @@ def test_arbitrary_old_job_is_not_an_approval_fact(database, tmp_path):
     with database.connection() as c:
         c.execute('DELETE FROM candidate_approvals')
         c.execute("UPDATE candidates SET status = 'NEEDS_INFO'")
-        c.execute("INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state) VALUES(1, 'old', 'TELEGRAM', 'FAILED')")
+        c.execute("INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state) VALUES(1, 'old', 'TELEGRAPH', 'FAILED')")
     service = DownloadService(database, tmp_path)
     with pytest.raises(DownloadError) as exc:
         service._enqueue_sync(1, 'TELEGRAPH', 'new', '{}')
@@ -396,7 +396,7 @@ def old_database(tmp_path, rows, last_version=26):
 
 
 def test_upgrade_backfills_approval_evidence_and_running_attempt_without_fabricated_history(tmp_path):
-    db = old_database(tmp_path, [(1, 'TELEGRAM', 'DOWNLOADING', 'one'), (2, 'TELEGRAM', 'FAILED', 'two')])
+    db = old_database(tmp_path, [(1, 'TELEGRAPH', 'DOWNLOADING', 'one'), (2, 'TELEGRAPH', 'FAILED', 'two')])
     asyncio.run(db.initialize())
     asyncio.run(db.initialize())
     with db.connection() as c:
@@ -437,7 +437,7 @@ def test_upgrade_027_preserves_finished_attempt_and_is_idempotent(tmp_path):
 
 
 def test_upgrade_with_two_active_sources_rolls_back_and_keeps_both_remote_records(tmp_path):
-    db = old_database(tmp_path, [(1, 'TELEGRAM', 'DOWNLOADING', 'one'), (1, 'EH_TORRENT', 'WAITING_TORRENT', 'two')])
+    db = old_database(tmp_path, [(1, 'TELEGRAPH', 'DOWNLOADING', 'one'), (1, 'EH_TORRENT', 'WAITING_TORRENT', 'two')])
     with pytest.raises(sqlite3.IntegrityError):
         asyncio.run(db.initialize())
     with db.connection() as c:
@@ -497,7 +497,7 @@ def test_http_web_ws_share_preconditions_and_receipt_across_credentials(tmp_path
             for candidate_id in (2, 3):
                 c.execute("INSERT INTO candidates(id, status) VALUES(?, 'APPROVED')", (candidate_id,))
                 batch_jobs.append(c.execute("INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state) "
-                                            "VALUES(?, ?, 'TELEGRAM', 'PENDING')", (candidate_id, uuid4().hex)).lastrowid)
+                                            "VALUES(?, ?, 'TELEGRAPH', 'PENDING')", (candidate_id, uuid4().hex)).lastrowid)
         preconditions = {str(jid): observed(db, jid) for jid in batch_jobs}
         advance = client.post(f'/api/v1/jobs/{batch_jobs[0]}/priority',
                               json={**preconditions[str(batch_jobs[0])], 'idempotency_key': uuid4().hex, 'priority': 10},
