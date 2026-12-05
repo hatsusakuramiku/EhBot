@@ -8237,3 +8237,5 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 
 **未做的部分（写清楚以免被当成已完成）**：`database.py` 里剩下的作品/候选/审核/队列/设置/归档六个域没有继续拆——这次只拆了一个自包含的域来验证方法可行，其余每个域都与其他域共享辅助函数，需要先抽 `rows`/`queues` 这样的共享层，是一项独立的阶段工作。
 **R116 修补 — 模板缓存与迁移测试（同日）.** 全量容器跑只剩一条失败：`test_work_command_migration::test_upgrade_from_038_...` 断言库里 `max(schema_migrations)=38`，实际是 49。原因是会话级 schema 模板：那个用例把 `database_module.__file__` 指向一个只含 ≤38 迁移的目录来搭「038 旧库」，而模板复制不看迁移目录，直接给了当前 schema。修复：`initialize()` 的快速路径只在迁移目录是真实目录时生效，否则走原实现。这是同一个提速夹具的第三个副作用（前两个：`initialized` 提前返回、以及拆库时 `@staticmethod` 丢失），都已写进注释，避免下一个人「顺手优化」掉。
+
+**R116 全量验收（同日）.** Windows 全量 `pytest tests`：**3198 条，0 失败 / 0 错误，1263 秒**（JUnit `full-win2.xml`，exit 0）。此前同一次全量里的三条失败均已归因并修好：两条是 SQLite 溢出文件落到宿主禁写的临时目录（`temp_store = MEMORY`），一条是 `os.replace` 在满负载下偶发的 WinError 5（单跑三次通过，未改产品代码）。Linux 容器里同一套件的全量跑也完成且终端汇总里没有失败用例，但内联解析器有引号错误没能取到计数，计数以 Windows 这份 JUnit 为准。
