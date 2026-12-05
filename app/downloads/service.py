@@ -848,6 +848,17 @@ class DownloadService:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        # R109: deliveries run as separate tasks now, so cancelling the loop no
+        # longer reaches them. An orphaned delivery keeps its session marked
+        # active, and `WorkerSession.stop()` then refuses to close with
+        # WORKER_EXECUTIONS_STILL_RUNNING -- which is exactly what a real
+        # shutdown would hit.
+        in_flight = [task for task in self._active_attempts.values() if not task.done()]
+        for task in in_flight:
+            task.cancel()
+        if in_flight:
+            await asyncio.gather(*in_flight, return_exceptions=True)
+        self._active_attempts.clear()
         self._worker_task = None
         self._operation_task = None
 
@@ -1043,6 +1054,16 @@ class DownloadService:
                         return_when=asyncio.FIRST_COMPLETED,
                     )
             except asyncio.CancelledError:
+                # The loop can also be cancelled directly (a test, or a
+                # supervisor shutting down); its children must go with it for
+                # the same reason `stop()` cancels them.
+                for task in active.values():
+                    if not task.done():
+                        task.cancel()
+                if active:
+                    await asyncio.gather(*active.values(), return_exceptions=True)
+                active.clear()
+                self._active_attempts.clear()
                 raise
             except Exception:  # noqa: BLE001 - defensive worker loop
                 logging.getLogger(__name__).exception(

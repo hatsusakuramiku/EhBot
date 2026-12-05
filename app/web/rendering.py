@@ -85,7 +85,10 @@ def build_templates() -> Jinja2Templates:
     templates.env.globals["url_for"] = local_url_for
     # Cache-busting key for the two assets that change with this code; see the
     # docstring for why it is a content hash rather than the project version.
-    templates.env.globals["asset_stamp"] = asset_stamp
+    # Called here, not passed as the function: `{{ asset_stamp }}` renders the
+    # callable's repr, which is what the built image did until the R110 smoke
+    # test caught `?v=<functools._lru_cache_wrapper object at 0x...>`.
+    templates.env.globals["asset_stamp"] = asset_stamp()
     # Labels, tones and provider names come from `app.api.status`, so a state
     # reads the same in a template as it does in a JSON response.
     templates.env.filters["status_label"] = status_label

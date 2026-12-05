@@ -23,3 +23,8 @@ build/
 # the system TEMP cannot be written (a locked-down Windows host does exactly
 # that); it is a temporary artifact, never part of the tree.
 /pytest-of-*/
+
+# `tempfile.mkdtemp()` falls back to the working directory for the same reason:
+# a script that asks for a scratch directory on this host gets `tmpXXXXXXXX/`
+# next to the checkout. Also a temporary artifact.
+/tmp*/

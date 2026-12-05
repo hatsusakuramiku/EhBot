@@ -41,8 +41,11 @@ def write_metadata(connection, candidate_id):
 
 def sweeper(database, tmp_path, **kwargs):
     download = DownloadService(database, tmp_path / 'work')
+    # R103 retired the Bot download provider, so an approval needs a source that
+    # still exists. The flag alone routes nothing: a candidate without a preview
+    # URL still has nowhere to go, which keeps this file's 「no route」 contracts.
     orchestrator = ReviewOrchestrator(database, lambda: download,
-        torrent_available=lambda: False, telegraph_available=lambda: False)
+        torrent_available=lambda: False, telegraph_available=lambda: True)
     return AutoApprovalSweeper(database, orchestrator, DisabledScans(), **kwargs)
 
 

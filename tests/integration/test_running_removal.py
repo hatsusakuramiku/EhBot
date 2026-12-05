@@ -235,7 +235,7 @@ def test_shared_http_api_returns_queryable_cleanup_after_candidate_is_gone(tmp_p
 
 @pytest.mark.asyncio
 async def test_upgrade_028_creates_removal_reservation_and_retains_running_history(tmp_path):
-    db = old_database(tmp_path, [(1, 'TELEGRAM', 'PENDING', 'old')], last_version=28)
+    db = old_database(tmp_path, [(1, 'TELEGRAPH', 'PENDING', 'old')], last_version=28)
     with db.connection() as c:
         c.execute("UPDATE download_jobs SET state = 'DOWNLOADING', attempt_count = 1")
         task_id = c.execute("SELECT task_id FROM download_jobs").fetchone()[0]
@@ -253,7 +253,7 @@ async def test_upgrade_028_creates_removal_reservation_and_retains_running_histo
 
 
 def test_upgrade_029_conflict_rolls_back_all_new_tables_and_guards(tmp_path):
-    db = old_database(tmp_path, [(1, 'TELEGRAM', 'PENDING', 'old')], last_version=28)
+    db = old_database(tmp_path, [(1, 'TELEGRAPH', 'PENDING', 'old')], last_version=28)
     with db.connection() as c:
         before = c.execute("SELECT * FROM download_jobs").fetchall()
         c.execute("CREATE TABLE queue_attempt_paths(marker TEXT)")

@@ -123,6 +123,37 @@ async def test_the_admission_ceiling_refuses_new_work(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_stop_cancels_the_deliveries_it_spawned(tmp_path: Path) -> None:
+    """R109 made deliveries separate tasks; stopping must reach them.
+
+    Cancelling the loop alone left an orphaned delivery with its session entry
+    still active, so `WorkerSession.stop()` refused to close with
+    WORKER_EXECUTIONS_STILL_RUNNING -- a real shutdown would have hit it.
+    """
+    database, service = await prepared(tmp_path, jobs=1)
+    await configure(database, concurrency=2, admission=500)
+    entered, cancelled = asyncio.Event(), []
+
+    async def handle(job):
+        entered.set()
+        try:
+            await asyncio.sleep(30)
+        finally:
+            cancelled.append(job["job_id"])
+
+    service._handle_job_unscoped = handle
+    worker = asyncio.create_task(service._run_worker())
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        await service.stop()
+        assert service._active_attempts == {}
+        assert cancelled, "the spawned delivery was not cancelled"
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_the_worker_runs_two_deliveries_at_once(tmp_path: Path) -> None:
     database, service = await prepared(tmp_path, jobs=2)
     await configure(database, concurrency=2, admission=500)

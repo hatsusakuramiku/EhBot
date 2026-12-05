@@ -549,6 +549,28 @@ def test_the_skeleton_attribute_is_known_to_the_css_and_the_script(
     assert 'addEventListener("error"' in script
 
 
+def test_static_assets_carry_a_cache_policy(tmp_path: Path) -> None:
+    """R105 promised immutable caching for stamped assets and a short one for
+    the rest. The R110 image smoke test found the promise unkept: the branch read
+    `request.url.path` *after* the mount had rewritten it, so every static file
+    fell through and no `Cache-Control` was sent at all.
+    """
+    client, _ = _client(tmp_path)
+    try:
+        sheet = client.get("/static/ui.css")
+        vendor = client.get("/static/vendor/htmx-2.0.4.min.js")
+        mark = client.get("/static/ehbot-mark.svg")
+        login = client.get("/login")
+    finally:
+        client.__exit__(None, None, None)
+
+    assert sheet.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert vendor.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert mark.headers["cache-control"] == "public, max-age=3600"
+    # The login page is one of the responses that must never be cached.
+    assert login.headers["cache-control"] == "no-store"
+
+
 def test_the_shell_uses_native_dialogs_and_does_not_sweep_teleports() -> None:
     """R106 replaced the teleport machinery with `<dialog>`.
 

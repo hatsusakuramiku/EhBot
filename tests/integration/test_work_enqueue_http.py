@@ -24,7 +24,9 @@ def test_source_and_pack_json_and_all_legacy_forms_require_observed_versions(tmp
         headers = {'X-CSRF-Token': csrf}
         for endpoint in ('/api/v1/works/1/convert', '/api/v1/works/1/sources/EXHENTAI'):
             assert client.post(endpoint, json={}, headers=headers).status_code == 428
-        for suffix in ('download', 'telegram-user', 'exhentai-archive', 'telegraph', 'torrent', 'convert'):
+        # R103 removed `/candidates/{id}/download` with the Bot provider, so the
+        # legacy forms that still exist are these five.
+        for suffix in ('telegram-user', 'exhentai-archive', 'telegraph', 'torrent', 'convert'):
             response = client.post('/candidates/1/' + suffix, data={'csrf_token': csrf})
             assert response.status_code == 428, (suffix, response.text)
         with client.app.state.database.connection() as connection:

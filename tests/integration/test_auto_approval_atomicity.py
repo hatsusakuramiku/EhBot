@@ -15,8 +15,20 @@ from tests.integration.test_ingest_followups import seed, sweeper, write_metadat
 
 def orchestrator(database, tmp_path):
     download = DownloadService(database, tmp_path / 'work')
+    # R103 retired the Bot download provider, and this fixture has no account:
+    # the preview page is the one route a bare deployment can still take, so the
+    # automatic decision has somewhere to enqueue.
     return ReviewOrchestrator(database, lambda: download,
-        torrent_available=lambda: False, telegraph_available=lambda: False)
+        torrent_available=lambda: False, telegraph_available=lambda: True)
+
+
+def add_preview_page(database, candidate_id):
+    """Give the work a Telegraph preview so approval has a source (R103)."""
+    with database.connection() as c:
+        c.execute(
+            "UPDATE candidates SET preview_url = ? WHERE id = ?",
+            (f"https://telegra.ph/preview-{candidate_id}", candidate_id),
+        )
 
 
 def assert_no_decision(database, candidate_id, *, status='PENDING_REVIEW'):
@@ -37,6 +49,7 @@ def assert_no_decision(database, candidate_id, *, status='PENDING_REVIEW'):
 ])
 async def test_failed_commit_rolls_back_review_task_and_evidence_then_recovers(tmp_path, action, table, condition):
     database, cid, _ = await seed(tmp_path, action=action)
+    add_preview_page(database, cid)
     with database.connection() as c:
         c.execute(f"CREATE TRIGGER fail_decision BEFORE INSERT ON {table} WHEN {condition} "
                   "BEGIN SELECT RAISE(ABORT, 'DECISION_INJECTED'); END")
@@ -64,6 +77,7 @@ async def test_failed_commit_rolls_back_review_task_and_evidence_then_recovers(t
 async def test_restart_after_decision_before_ack_does_not_repeat_it(tmp_path, monkeypatch, action):
     import app.candidates.followups as followups
     database, cid, _ = await seed(tmp_path, action=action)
+    add_preview_page(database, cid)
     original = followups.finish_followup
     def interrupt(*args):
         raise asyncio.CancelledError
@@ -86,6 +100,7 @@ async def test_restart_after_decision_before_ack_does_not_repeat_it(tmp_path, mo
 @pytest.mark.parametrize('change', ['metadata', 'gallery', 'rule_version', 'rule_priority', 'rule_disabled', 'new_first_rule', 'manual_reject'])
 async def test_final_transaction_declines_stale_decision(tmp_path, monkeypatch, action, change):
     database, cid, _ = await seed(tmp_path, action=action)
+    add_preview_page(database, cid)
     read, release = asyncio.Event(), asyncio.Event()
     original = AutomaticApprovalService.matching_rule
     async def hold_match(self, candidate_id):
@@ -127,6 +142,7 @@ async def test_final_transaction_declines_stale_decision(tmp_path, monkeypatch, 
 @pytest.mark.parametrize('action', ['APPROVE', 'REJECT'])
 async def test_two_automatic_callers_commit_one_decision(tmp_path, monkeypatch, action):
     database, cid, _ = await seed(tmp_path, action=action)
+    add_preview_page(database, cid)
     ready, release = asyncio.Event(), asyncio.Event()
     original = AutomaticApprovalService.matching_rule
     count = 0
@@ -157,6 +173,7 @@ async def test_two_automatic_callers_commit_one_decision(tmp_path, monkeypatch, 
 @pytest.mark.asyncio
 async def test_old_match_cannot_decide_a_readded_generation_with_the_same_integer_id(tmp_path, monkeypatch):
     database, cid, _ = await seed(tmp_path)
+    add_preview_page(database, cid)
     read, release = asyncio.Event(), asyncio.Event()
     original = AutomaticApprovalService.matching_rule
     async def hold_match(self, candidate_id):

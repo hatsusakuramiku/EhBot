@@ -37,7 +37,7 @@ async def test_upgrade_preserves_legacy_files_and_does_not_schedule_completed_bo
     with db.connection() as connection:
         connection.execute("INSERT INTO candidates(id, status) VALUES(1, 'APPROVED')")
         connection.execute("INSERT INTO download_jobs(id, candidate_id, idempotency_key, provider, state) "
-            "VALUES(1, 1, 'old', 'TELEGRAM', 'COMPLETED')")
+            "VALUES(1, 1, 'old', 'TELEGRAPH', 'COMPLETED')")
         for kind, path in (('ARCHIVE', original), ('CBZ', cbz)):
             connection.execute('INSERT INTO artifacts(job_id, artifact_type, path) VALUES(1, ?, ?)', (kind, str(path)))
         connection.execute("INSERT INTO archive_settings(key, value) VALUES('auto_pack_after_download', '1')")
@@ -59,7 +59,7 @@ async def test_upgrade_pending_legacy_pack_waits_for_active_b(tmp_path):
     with db.connection() as connection:
         connection.execute("INSERT INTO candidates(id, status) VALUES(1, 'APPROVED')")
         connection.execute("INSERT INTO download_jobs(id, candidate_id, idempotency_key, provider, state, details_json) "
-            "VALUES(1, 1, 'old', 'TELEGRAM', 'COMPLETED', '{\"file_id\":\"a\",\"file_name\":\"new.zip\"}')")
+            "VALUES(1, 1, 'old', 'TELEGRAPH', 'COMPLETED', '{\"file_id\":\"a\",\"file_name\":\"new.zip\"}')")
         connection.execute("INSERT INTO artifacts(job_id, artifact_type, path) VALUES(1, 'ARCHIVE', ?)", (str(original),))
         connection.execute("UPDATE download_jobs SET state = 'PENDING' WHERE id = 1")
         connection.execute("INSERT INTO download_jobs(candidate_id, idempotency_key, provider, state) "
@@ -82,7 +82,7 @@ async def test_upgrade_assigns_artifact_identity_to_stopped_legacy_jobs(tmp_path
     with db.connection() as connection:
         connection.execute("INSERT INTO candidates(id, status) VALUES(1, 'APPROVED')")
         connection.execute("INSERT INTO download_jobs(id, candidate_id, idempotency_key, provider, state) "
-            "VALUES(1, 1, 'old', 'TELEGRAM', 'COMPLETED')")
+            "VALUES(1, 1, 'old', 'TELEGRAPH', 'COMPLETED')")
         connection.execute("INSERT INTO artifacts(job_id, artifact_type, path) VALUES(1, 'ARCHIVE', 'old.zip')")
         connection.execute("UPDATE download_jobs SET state = ? WHERE id = 1", (state,))
 

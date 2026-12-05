@@ -175,7 +175,10 @@ async def test_duplicate_enabled_platform_identity_is_rejected_by_database(regis
 
 
 def test_upgrade_030_preserves_legacy_tasks_and_is_repeatable(tmp_path):
-    database = old_database(tmp_path, [(1, "TELEGRAM", "PENDING", "legacy")], last_version=29)
+    # R103: migration 042 retires `TELEGRAM` jobs, so a legacy row seeded with
+    # that provider is deliberately rewritten. A live provider keeps this test
+    # about what it says it is about -- that 030 does not disturb existing tasks.
+    database = old_database(tmp_path, [(1, "TELEGRAPH", "PENDING", "legacy")], last_version=29)
     with database.connection() as c:
         tasks = c.execute("SELECT * FROM queue_tasks").fetchall()
         columns = ', '.join(row[1] for row in c.execute("PRAGMA table_info(download_jobs)"))

@@ -92,8 +92,11 @@ def test_root_path_is_included_in_generated_web_urls(tmp_path: Path) -> None:
 
     assert redirect.headers["location"] == "/ehbot/login"
     # R105 appends a cache-busting stamp: the stylesheet path is stable, the
-    # query string changes when its contents do.
-    assert 'href="/ehbot/static/ui.css?v=' in login_page.text
+    # query string changes when its contents do. R110's image smoke test found
+    # this rendering `<functools._lru_cache_wrapper object ...>` -- the width and
+    # the hex alphabet are the contract, not just the `?v=` prefix.
+    match = re.search(r'href="/ehbot/static/ui\.css\?v=([0-9a-f]{12})"', login_page.text)
+    assert match is not None, login_page.text[:400]
 
 
 def test_login_rejects_invalid_csrf_token(tmp_path: Path) -> None:

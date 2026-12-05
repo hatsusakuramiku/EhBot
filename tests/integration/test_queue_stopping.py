@@ -119,6 +119,9 @@ async def test_successor_enqueue_failure_rolls_back_slot_and_operation(database,
     with database.connection() as c:
         assert c.execute("SELECT count(*) FROM download_jobs").fetchone()[0] == 1
         c.execute("DROP TRIGGER injected_queue_failure")
+        # R108: a failed attempt backs off, so the retry is not due yet. This
+        # test is about the rollback, not the wait.
+        c.execute("UPDATE queue_operations SET next_retry_at = NULL")
     assert await service.process_operations() == 1
 
 

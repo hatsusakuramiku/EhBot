@@ -8112,3 +8112,30 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 4. **Web UI leftovers.** The tag context menu still clamps its own coordinates instead of using the Popover API and anchor positioning (its jsdom script cannot run in this checkout); view transitions on HTMX swaps; and 128 inline `style=` attributes. R105/R106 delivered the tokens, layers, dialogs, container queries and platform details they were scoped for; these three were deferred with reasons in the R106 entry.
 5. **`queue_removals` retry/force-finish** and **torrent `WAITING_TORRENT` deadline**: the operation lifecycle now converges (R108), but a removal whose file cleanup fails is still only retried by the same budget, and a torrent that never finds a peer is only surfaced by the attention roll-up rather than expired into a state.
 6. **`queue_steps` consumers.** The rows are written (R108) but nothing reads percentiles yet; `/api/v1/queue/metrics` returns depth, ages and throughput only. A histogram endpoint is a small follow-up once there is real data to look at.
+## R110 修补 — 真实镜像冒烟与 36 条过期测试（0.3.0rc14 / schema047，2026-12-05）
+
+**Why this entry exists.** R110's phase run asserted 「full suite in the container」 as evidence; the run actually found 36 failures, and the operator then asked the right question -- why the container checks were `pytest` inside a generic image rather than a built image starting the real service. Building and running the image found two production bugs the suite could not see. This entry records both, so the R105 claims that turned out to be wrong are corrected in place rather than left standing.
+
+**Bugs the real image exposed.**
+
+1. **The cache-busting stamp rendered a Python object.** `rendering.py` registered `asset_stamp` (the function) as a Jinja global, and `{{ asset_stamp }}` renders the callable's repr: the login page shipped `ui.css?v=<functools._lru_cache_wrapper object at 0x7fce6d191fe0>`. It leaked a memory address into HTML and made every release a new cache key with no relation to content. Fixed by registering the computed hash; `test_authentication` now asserts 12 hex characters, not merely the `?v=` prefix that made the broken version look right.
+2. **The static cache policy never applied.** The R105 branch read `request.url.path` *after* `await call_next(...)`, and a mounted sub-application rewrites `scope["path"]` in place: the middleware saw `/ui.css` with `root_path="/static"` and fell through every branch, so no `Cache-Control` was sent at all. Fixed by reading the path before the call; `test_ui_shell` now pins `immutable` for the stamped assets and the vendored builds, one hour for the mark, and `no-store` for the login page.
+
+**One real R109 bug, found by a stale test.** `DownloadService.stop()` cancelled only the worker loop. Since R109 each delivery is its own task, so a delivery stayed alive after shutdown and kept its `WorkerSession` entry active -- `WorkerSession.stop()` then raised `WORKER_EXECUTIONS_STILL_RUNNING`, which a real `SIGTERM` would have hit. `stop()` now cancels and awaits in-flight deliveries and clears `_active_attempts`; the loop's own `CancelledError` branch does the same. `test_stop_cancels_the_deliveries_it_spawned` is the regression test.
+
+**36 stale tests.** Fifteen integration files still described the pre-R102 world: jobs seeded with the retired `TELEGRAM` provider (which migration 042 cancels), the removed `POST /candidates/{id}/download`, static URLs without the stamp, a hard-coded `max(schema version) == 41`, `retry_at` backoff from R108, and the single-slot assumption from R109. Twenty-three of them were repaired by a subagent under the rule 「only tests change; if something looks like a production bug, report it」 -- and it reported exactly the shutdown bug above rather than papering over it. The other thirteen were two unit files whose fakes needed `queue_statistics` and a live provider. No assertion was weakened: each file's diff names the phase whose behaviour it now encodes.
+
+**Real-image acceptance (docker build + docker run).**
+
+| Check | Result |
+|---|---|
+| `GET /healthz` / `GET /readyz` | 200 `{"status":"ok"}` / 200 `{"status":"ready"}` |
+| Login page asset stamp | `ui.css?v=9f5f6ae85651` (12 hex) |
+| `GET /static/ui.css?v=...` | 200, `public, max-age=31536000, immutable` |
+| `GET /static/vendor/htmx-2.0.4.min.js` | 200, `immutable` |
+| `GET /static/ehbot-mark.svg` | 200, `public, max-age=3600` |
+| `GET /login` | `Cache-Control: no-store` |
+| Fresh database after boot | `app 0.3.0rc14`, `schema 47`, `queue_steps` present, 60 indexes |
+| `SIGTERM` (`docker stop`) | clean shutdown, exit code 0, no `WORKER_EXECUTIONS_STILL_RUNNING` |
+
+**What this changes about the earlier evidence.** The per-phase `DOCKER_EXIT=0` lines in R102–R109 mean 「the tests pass on Linux」 and nothing more. They never proved the image boots, the migrations apply on a fresh volume, the static headers behave, or shutdown is clean; only the run above does. The R105 entry's claim that 「every link carries `?v=<hash>`」 was false in the image from the moment it was written until this fix, and the R110 claim that the full suite was green was wrong until the repairs landed.

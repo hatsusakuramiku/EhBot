@@ -242,6 +242,22 @@ class _FakeService:
     async def list_active_pack_jobs(self):
         return self._packing
 
+    async def queue_statistics(self):
+        """R107 added the vitals; these tests only care about the roll-up."""
+        depth: dict[str, int] = {}
+        for job in (*self._downloads, *self._packing):
+            depth[job.state] = depth.get(job.state, 0) + 1
+        return {
+            "depth": depth,
+            "total": len(self._downloads) + len(self._packing),
+            "open_waits": [],
+            "stuck": [],
+            "throughput_24h": {"completed": 0, "failed": 0},
+            "oldest_pending_age_seconds": None,
+            "oldest_pending_at": None,
+            "db_size_bytes": 0,
+        }
+
 
 def snapshot_of(downloads, packing) -> dict:
     return asyncio.run(queue_snapshot(_FakeService(downloads, packing)))

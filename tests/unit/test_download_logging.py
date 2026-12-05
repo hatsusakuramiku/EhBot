@@ -35,9 +35,9 @@ async def _seed_pending_download(tmp_path: Path, service: DownloadService) -> in
                 "INSERT INTO download_jobs "
                 "(candidate_id, provider, state, priority, attempt_count, "
                 "idempotency_key, details_json, created_at, updated_at) "
-                "VALUES (?, 'TELEGRAM', 'PENDING', 100, 0, ?, '{}', "
+                "VALUES (?, 'TELEGRAPH', 'PENDING', 100, 0, ?, '{}', "
                 "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-                (candidate_id, f"telegram-{candidate_id}"),
+                (candidate_id, f"telegraph-{candidate_id}"),
             )
             return int(cur.lastrowid)
     return await asyncio.to_thread(_seed)

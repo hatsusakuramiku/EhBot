@@ -135,7 +135,8 @@ def test_same_origin_assets_and_metadata_redirect_with_prefix(tmp_path):
     with TestClient(create_app(settings)) as client:
         log_in(client, settings)
         page = client.get("/works/1")
-        assert 'src="/ehbot/static/realtime.js"' in page.text
+        # R105 appends a content stamp to the asset URL; the path is unchanged.
+        assert 'src="/ehbot/static/realtime.js?v=' in page.text
         assert 'connect-src \'self\' wss://ui.example' in page.headers["content-security-policy"]
         response = client.post("/candidates/1/metadata", follow_redirects=False,
                                data={**observed_work(client), "csrf_token": page.context["csrf_token"], "field_name": "Series", "field_value": "Edited"})

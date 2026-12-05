@@ -75,8 +75,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        response = await call_next(request)
+        # Read the path *before* the call: a mounted sub-application rewrites
+        # `scope["path"]` and `scope["root_path"]` in place, so a path read
+        # afterwards is `/ui.css` with a root of `/static` rather than
+        # `/static/ui.css` -- which is why the R105 static branch never matched.
         path = request.url.path.removeprefix(request.scope.get("root_path", ""))
+        response = await call_next(request)
         if path.startswith("/api/v1/auth/") or path in {
             "/login", "/logout", "/administrator", "/change-password", "/settings/passwords",
         }:

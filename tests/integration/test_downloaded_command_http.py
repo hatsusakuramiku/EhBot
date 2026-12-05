@@ -1,4 +1,6 @@
 """Downloaded JSON, plain forms and realtime commands use observed work versions."""
+import sqlite3
+
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -14,6 +16,13 @@ def setup(client, settings):
     stop_workers(client)
     seed(settings, [(1, 'APPROVED', 'Downloaded fixture')])
     seed_downloaded(settings, 1)
+    # R103 retired the Bot provider, and redownload restarts *the same row*:
+    # the seeded job has to name a provider the queue still accepts, and the
+    # work needs a preview page so a real re-run has a route to take.
+    with sqlite3.connect(settings.data_path / 'ehbot.db') as connection:
+        connection.execute("UPDATE download_jobs SET provider = 'TELEGRAPH' WHERE candidate_id = 1")
+        connection.execute("UPDATE candidates SET preview_url = ? WHERE id = 1",
+                           ("https://telegra.ph/downloaded-fixture",))
     log_in(client, settings)
     return csrf_token(client)
 

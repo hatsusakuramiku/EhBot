@@ -236,6 +236,8 @@ async def test_replacement_commit_failure_retains_stop_and_old_history(environme
     assert task["attempts"][0]["error_code"] == "TELEGRAM_USER_UNREACHABLE"
     with db.connection() as connection:
         connection.execute("DROP TRIGGER injected_replacement_failure")
+        # R108: the failed attempt backs off, so the retry is not due yet.
+        connection.execute("UPDATE queue_operations SET next_retry_at = NULL")
     assert await service.process_operations() == 1
     assert (await service.get_task(result.task_id))["status"] == "PENDING"
 

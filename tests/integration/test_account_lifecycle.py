@@ -15,7 +15,9 @@ from tests.integration.test_account_registry import registry
 from tests.integration.test_running_removal import archived
 
 
-def pending(database, provider="TELEGRAM", candidate_id=1):
+def pending(database, provider="TELEGRAPH", candidate_id=1):
+    # R103 retired the Bot download provider: a `TELEGRAM` row can no longer be
+    # claimed, so the default here is a provider the worker still takes.
     with database.connection() as c:
         c.execute("INSERT OR IGNORE INTO candidates(id, status) VALUES(?, 'APPROVED')", (candidate_id,))
         return c.execute(
@@ -230,7 +232,10 @@ async def test_edit_waits_for_real_bound_transfer_cleanup_and_revokes_late_write
         assert (await registry.context(account["account_id"])).values == context.values
         with pytest.raises(AccountError) as revoked:
             # A different queued attempt cannot select the now-disabled account.
-            pending(registry._database, "TELEGRAM", candidate_id=2)
+            # R103: `TELEGRAM` is retired and never claimed; the point here is
+            # 「a queued attempt cannot select a disabled account」, which any
+            # live provider exercises.
+            pending(registry._database, "TELEGRAPH", candidate_id=2)
             other = downloads._claim_pending_job_sync()
             execution = Execution(registry._database.path, other["task_id"], other["attempt_id"], other["generation"])
             await lifecycle.bind_execution(context, execution)

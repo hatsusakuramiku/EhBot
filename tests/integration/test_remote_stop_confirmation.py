@@ -238,6 +238,10 @@ async def test_reclaim_after_push_before_park_requeues_without_remote_delete(dat
         payload = tmp_path / "reused.zip"
         payload.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
         remote.row["content_path"] = str(payload)
+        # R108: the requeue carries a backoff; this test is about reusing the
+        # existing seed, not about the wait.
+        with database.connection() as connection:
+            connection.execute("UPDATE download_jobs SET retry_at = NULL")
         assert await restarted._process_one()
         jobs = await restarted.list_jobs_for_candidate(1)
         assert jobs[0].state == "WAITING_TORRENT"

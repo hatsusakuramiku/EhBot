@@ -40,7 +40,10 @@ def source(c, sid, cid=None, *, chat=-1000000000777, account=1, text="", result=
 
 
 def job(c, jid, cid, state="COMPLETED"):
-    c.execute("INSERT INTO download_jobs(id, candidate_id, idempotency_key, provider, state) VALUES(?, ?, ?, 'TELEGRAM', ?)",
+    # R103 retired the Bot download provider and migration 042 cancels its live
+    # rows, so a legacy job that has to survive the upgrade is seeded with a
+    # provider the queue still claims.
+    c.execute("INSERT INTO download_jobs(id, candidate_id, idempotency_key, provider, state) VALUES(?, ?, ?, 'TELEGRAPH', ?)",
               (jid, cid, f"job-{jid}", state))
     return c.execute("SELECT task_id FROM download_jobs WHERE id = ?", (jid,)).fetchone()[0]
 
@@ -144,7 +147,13 @@ def test_legacy_remote_handles_do_not_block_merge_and_are_released(tmp_path):
         assert c.execute("SELECT count(*) FROM candidates").fetchone() == (1,)
         assert c.execute("SELECT ex_gid FROM candidates").fetchone() == (123,)
         assert c.execute("SELECT count(*) FROM queue_remote_resources").fetchone() == (0,)
-        assert c.execute("SELECT max(version) FROM schema_migrations").fetchone() == (41,)
+        # Counted from the directory: the pinned number turned every later migration
+        # into an unrelated edit here.
+        expected = max(
+            int(path.name.split("_", 1)[0])
+            for path in Path("app/db/migrations").glob("*.sql")
+        )
+        assert c.execute("SELECT max(version) FROM schema_migrations").fetchone() == (expected,)
         assert c.execute("PRAGMA foreign_key_check").fetchall() == []
 
 

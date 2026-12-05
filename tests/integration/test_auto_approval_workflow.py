@@ -87,8 +87,12 @@ async def _seed_candidate(database: Database) -> int:
         )
         connection.execute(
             "UPDATE candidates SET status = 'PENDING_REVIEW', "
-            "filter_result = 'ACCEPT', filter_reason = '' WHERE id = ?",
-            (candidate_id,),
+            "filter_result = 'ACCEPT', filter_reason = '', preview_url = ? "
+            "WHERE id = ?",
+            # R103 retired the Bot download provider, so an approval needs a
+            # source that still exists; the preview page is the one route a
+            # fixture with no account can take.
+            ("https://telegra.ph/auto-approval-fixture", candidate_id),
         )
     return candidate_id
 
@@ -689,8 +693,12 @@ async def _seed_galleryless_candidate(database: Database) -> int:
         )
         connection.execute(
             "UPDATE candidates SET status = 'PENDING_REVIEW', "
-            "filter_result = 'ACCEPT', filter_reason = '' WHERE id = ?",
-            (candidate_id,),
+            "filter_result = 'ACCEPT', filter_reason = '', preview_url = ? "
+            "WHERE id = ?",
+            # R103 retired the Bot download provider, so an approval needs a
+            # source that still exists; the preview page is the one route a
+            # fixture with no account can take.
+            ("https://telegra.ph/auto-approval-fixture", candidate_id),
         )
     return candidate_id
 
