@@ -87,6 +87,49 @@ def _file_size(path: Path) -> int:
         return 0
 
 
+def _percentile(sorted_values: list[float], fraction: float) -> float | None:
+    """Nearest-rank percentile; None for an empty window."""
+    if not sorted_values:
+        return None
+    index = min(len(sorted_values) - 1, max(0, int(round(fraction * (len(sorted_values) - 1)))))
+    return sorted_values[index]
+
+
+def _step_percentiles(connection, *, window_hours: int = 24, limit: int = 5000) -> list[dict]:
+    """p50/p90/p99 per recorded step over the last day (R114).
+
+    `queue_steps` was written since R108 and read by nothing. SQLite has no
+    percentile function, so the durations are fetched (bounded) and ranked here:
+    a few thousand floats is cheaper than the alternatives -- a stored histogram
+    table, or an extension the container does not have.
+    """
+    rows = connection.execute(
+        "SELECT step, (julianday(finished_at) - julianday(started_at)) * 86400.0 * 1000.0 "
+        "FROM queue_steps WHERE finished_at IS NOT NULL "
+        "AND finished_at >= datetime('now', ?) "
+        "ORDER BY started_at DESC LIMIT ?",
+        (f"-{int(window_hours)} hours", int(limit)),
+    ).fetchall()
+    grouped: dict[str, list[float]] = {}
+    for step, duration in rows:
+        if duration is None or duration < 0:
+            continue
+        grouped.setdefault(str(step), []).append(float(duration))
+    result = []
+    for name in sorted(grouped):
+        values = sorted(grouped[name])
+        result.append(
+            {
+                "step": name,
+                "count": len(values),
+                "p50_ms": round(_percentile(values, 0.5) or 0, 1),
+                "p90_ms": round(_percentile(values, 0.9) or 0, 1),
+                "p99_ms": round(_percentile(values, 0.99) or 0, 1),
+            }
+        )
+    return result
+
+
 #: How long an interrupted job waits before it may be claimed again, by recovery
 #: number (the fourth interruption fails the job instead). Spreading the retries
 #: out is what turns a crash loop from a once-a-second event into a once every
@@ -669,11 +712,13 @@ class DownloadService:
                     ),
                 )
             ]
+            steps = _step_percentiles(connection)
         now = datetime.now(timezone.utc)
         return {
             "depth": depth,
             "total": sum(depth.values()),
             "open_waits": waits,
+            "steps": steps,
             "stuck": stuck,
             # Terminal rows are never deleted, so a 24-hour window is the only
             # throughput this schema can answer (R107 changes that in R110).

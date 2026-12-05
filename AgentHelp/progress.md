@@ -8188,3 +8188,14 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 **Tests.** `tests/integration/test_removal_and_torrent_deadline.py`：失败一次后有退避且不重试；第 5 次进 FAILED 且不再有下次重试；操作员可以把 FAILED 放回；超过期限的种子任务失败并释放候选；未到期的不动；环境变量 0 / 非法值的行为。另把 `test_running_removal` 里「重启后立刻重试」的断言改成「重启后先不重试、退避到期后再完成」——这正是新契约。**6 条新用例 + 一条既有用例更新，共 18 条相关用例通过。**
 
 **Verification.** 十一文件回归批次（移除、产物迁移、种子、已下载、数据库、API、路由守卫、队列控制、下载、活动页）全绿。版本保持 `0.3.0rc14`，schema `049`，不推送、不打 tag。**未做**：已下载页面上的「重试移除」按钮（API 已可用，页面入口留待 UI 阶段）。
+## R114 — 阶段耗时百分位（0.3.0rc14 / schema049，2026-12-06）
+
+**Scope.** R110 未完成清单第六项。`queue_steps` 从 R108 起每次投递写一行（开始、结束、结局），但没有任何东西读它——「这一步要多久、慢在哪个阶段」仍然只能翻日志。
+
+**实现.** `queue_statistics()` 多一个 `steps` 键：按步骤名分组，取最近 24 小时、最多 5000 条已完成记录，算 p50/p90/p99（最近秩）。SQLite 没有百分位函数，取回浮点后在这里排序——几千个浮点比「建直方图表」或「装扩展」都便宜，而容器里没有扩展可用。窗口外的记录被忽略，没有记录时返回空列表而不是报错。
+
+**接口.** `/api/v1/queue/metrics` 因此多了 `steps: [{step, count, p50_ms, p90_ms, p99_ms}]`；活动页的病历条没有改动（要展示趋势得有历史，留给前端做）。
+
+**Tests.** `tests/integration/test_queue_steps_metrics.py`：十次已知时长（1–9 秒 + 100 秒离群）算出 p50≈5s、p90≈9s、p99≈100s；48 小时前的步骤不计入；没有步骤时返回空列表。**3 条通过**，连同可观测性与活动页共 37 条相关用例。
+
+**Verification.** 版本保持 `0.3.0rc14`，schema 不变（本阶段无迁移），不推送、不打 tag。
