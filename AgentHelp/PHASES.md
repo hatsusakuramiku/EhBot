@@ -247,6 +247,8 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 
 **R109 implemented (2026-12-05):** `0.3.0rc14 / schema046` (version unchanged). `download_concurrency` (default 2, 1–8) makes the worker claim and run several deliveries at once, and `queue_admission_limit` (default 500, 0 disables) refuses new work when the backlog is already that deep; both are stored under a new `queue` settings scope (migration 046) and saved from 设置 › 归档. The supervisor registry and provider-level round-robin remain deferred.
 
+**R110 implemented (2026-12-05):** `0.3.0rc14 / schema047` (version unchanged). `queue_history_retention_days` (default 180, 0 = keep) plus a startup maintenance pass (`app/downloads/retention.py`) that prunes command receipts to seven days, deletes artefact-less old failures/cancellations, and runs `PRAGMA optimize`. The remaining roadmap items that were **not** done (supervisor registry, provider round-robin, `database.py`/`AGENTS.md` splits, popover menu, view transitions, inline-style sweep, removal retry, torrent deadline, step percentiles) are listed under 「未完成清单」 in `progress.md` R110.
+
 | 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
 |------|------------|--------|------|------|
 | R98 / P11 | 0.3.0rc14 / 2026-10-16 | Bounded approval rotation, thumbnail PENDING race fix, lock-free ComicInfo preparation, fair metadata synchronization | 131 focused tests passed | `progress.md` R98, `P11_REMAINING_DEFECTS_AUDIT.md` |
@@ -261,3 +263,4 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 | R107 | 0.3.0rc14 / 2026-12-05 | 队列可观测与索引：六个索引（044）、`queue_statistics`（深度/最老/吞吐/等待/卡住/体积）、快照扩容、`/queue/metrics`、活动页体检条 | 173 条回归批次 + 7 条新用例（含 EXPLAIN 与连接预算） | `progress.md` R107, `QUEUE_V3_PROPOSAL.md` |
 | R108 | 0.3.0rc14 / 2026-12-05 | 状态机硬化：操作退避与 FAILED、180 秒停止期限、强制释放命令、崩溃重排退避、`queue_steps` 阶段耗时 | 队列回归批次 + 7 条新用例；Linux 容器 green | `progress.md` R108, `QUEUE_V3_PROPOSAL.md` |
 | R109 | 0.3.0rc14 / 2026-12-05 | 下载并发（默认 2）与排队上限（默认 500），`queue` 设置作用域（046）与归档页面板；worker 并行认领 | 346 条回归批次 + 4 条新用例；Linux 容器 green | `progress.md` R109, `QUEUE_V3_PROPOSAL.md` |
+| R110 | 0.3.0rc14 / 2026-12-05 | 有界增长：历史保留天数（默认 180）、启动期清理回执与无产物旧记录、`PRAGMA optimize`；未完成项在 progress R110 立项 | 312 条回归批次 + 4 条新用例；Linux 容器 green | `progress.md` R110, `QUEUE_V3_PROPOSAL.md` |

@@ -66,10 +66,10 @@ async def test_the_pair_round_trips_and_refuses_nonsense(tmp_path: Path) -> None
     service = ArchiveSettingsService(database, settings.data_path)
 
     # Defaults before anything is stored.
-    assert await service.queue_concurrency() == (2, 500)
+    assert await service.queue_concurrency() == (2, 500, 180)
 
-    await service.save_queue_concurrency(concurrency=4, admission=0)
-    assert await service.queue_concurrency() == (4, 0)
+    await service.save_queue_concurrency(concurrency=4, admission=0, retention=180)
+    assert await service.queue_concurrency() == (4, 0, 180)
 
     with pytest.raises(ArchiveSettingsError) as caught:
         await service.save_queue_concurrency(concurrency=0, admission=10)
@@ -78,7 +78,7 @@ async def test_the_pair_round_trips_and_refuses_nonsense(tmp_path: Path) -> None
         await service.save_queue_concurrency(concurrency=2, admission=-1)
     assert caught.value.code == "QUEUE_ADMISSION_INVALID"
     # A refused write leaves the stored pair alone.
-    assert await service.queue_concurrency() == (4, 0)
+    assert await service.queue_concurrency() == (4, 0, 180)
 
 
 @pytest.mark.asyncio

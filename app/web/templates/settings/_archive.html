@@ -134,6 +134,13 @@
                    value="{{ preference_value('queue', 'queue_admission_limit', queue.admission_limit) }}" required>
             <small>默认 500，0 表示不限制。</small>
           </div>
+          <div class="ui-field">
+            <label for="queue-retention">历史保留天数</label>
+            <input class="ui-input" id="queue-retention" name="queue_history_retention_days" type="number"
+                   min="{{ queue.retention_bounds.minimum }}" max="{{ queue.retention_bounds.maximum }}"
+                   value="{{ preference_value('queue', 'queue_history_retention_days', queue.retention_days) }}" required>
+            <small>默认 180 天，0 表示永久保留。只清理没有产物文件的老失败/已取消记录；已完成的书籍不受影响。</small>
+          </div>
         </div>
         <div class="ui-form-actions">
           <button class="ui-btn" data-variant="primary" type="submit">保存</button>

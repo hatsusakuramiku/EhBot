@@ -85,8 +85,10 @@ from app.candidates.parse_rules import (
 from app.downloads.models import (
     AUTO_DOWNLOAD_PROVIDERS,
     MAX_DOWNLOAD_CONCURRENCY,
+    MAX_HISTORY_RETENTION_DAYS,
     MAX_QUEUE_ADMISSION_LIMIT,
     MIN_DOWNLOAD_CONCURRENCY,
+    MIN_HISTORY_RETENTION_DAYS,
     MIN_QUEUE_ADMISSION_LIMIT,
 )
 from app.archive.service import (
@@ -345,6 +347,7 @@ async def _auto_approval_section(request: Request) -> dict[str, Any]:
 
 async def _archive_section(request: Request) -> dict[str, Any]:
     service = deps.archive_settings_service(request)
+    queue_pair = await service.queue_concurrency()
     # Both come back as plain dicts from the service, and both get one derived
     # key: whether the thing is usable, resolved here rather than in the template
     # so 「未就绪」 is a word the vocabulary owns. `available` and `configured` are
@@ -370,11 +373,13 @@ async def _archive_section(request: Request) -> dict[str, Any]:
         "torrent_enabled": deps.optional_service(request, "torrent_service")
         is not None,
         "auto_pack_after_download": await service.auto_pack_after_download(),
-        # R109: the two queue numbers, read together because they are one
-        # decision about how much work this deployment will hold.
+        # R109/R110: the queue numbers, read together because they are one
+        # decision about how much work this deployment will hold, and for how
+        # long it remembers it.
         "queue": {
-            "download_concurrency": (await service.queue_concurrency())[0],
-            "admission_limit": (await service.queue_concurrency())[1],
+            "download_concurrency": queue_pair[0],
+            "admission_limit": queue_pair[1],
+            "retention_days": queue_pair[2],
             "concurrency_bounds": {
                 "minimum": MIN_DOWNLOAD_CONCURRENCY,
                 "maximum": MAX_DOWNLOAD_CONCURRENCY,
@@ -382,6 +387,10 @@ async def _archive_section(request: Request) -> dict[str, Any]:
             "admission_bounds": {
                 "minimum": MIN_QUEUE_ADMISSION_LIMIT,
                 "maximum": MAX_QUEUE_ADMISSION_LIMIT,
+            },
+            "retention_bounds": {
+                "minimum": MIN_HISTORY_RETENTION_DAYS,
+                "maximum": MAX_HISTORY_RETENTION_DAYS,
             },
         },
         # R104: the preview-page count policy, with its own labels. Written here

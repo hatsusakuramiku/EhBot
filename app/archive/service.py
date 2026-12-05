@@ -58,12 +58,16 @@ from app.conversion.naming import (
 from app.db.database import Database
 from app.downloads.models import (
     DEFAULT_DOWNLOAD_CONCURRENCY,
+    DEFAULT_HISTORY_RETENTION_DAYS,
     DEFAULT_QUEUE_ADMISSION_LIMIT,
     MAX_DOWNLOAD_CONCURRENCY,
+    MAX_HISTORY_RETENTION_DAYS,
     MAX_QUEUE_ADMISSION_LIMIT,
     MIN_DOWNLOAD_CONCURRENCY,
+    MIN_HISTORY_RETENTION_DAYS,
     MIN_QUEUE_ADMISSION_LIMIT,
     SETTING_DOWNLOAD_CONCURRENCY,
+    SETTING_HISTORY_RETENTION_DAYS,
     SETTING_QUEUE_ADMISSION_LIMIT,
 )
 from app.private_files import write_private_text
@@ -561,12 +565,12 @@ class ArchiveSettingsService:
             )
         await self._database.save_archive_settings(cleaned)
 
-    async def queue_concurrency(self) -> tuple[int, int]:
-        """How many downloads may run at once, and the admission ceiling (R109).
+    async def queue_concurrency(self) -> tuple[int, int, int]:
+        """Downloads at once, the admission ceiling, and retention (R109/R110).
 
-        Read as one pair because both are the same question -- how much work this
-        deployment is willing to hold -- and because the worker asks on every
-        pass.
+        Read as one triple because they are the same question -- how much work
+        this deployment is willing to hold, and for how long -- and because the
+        worker asks on every pass.
         """
         stored = await self._database.archive_settings()
         concurrency = _bounded_setting(
@@ -581,11 +585,17 @@ class ArchiveSettingsService:
             MIN_QUEUE_ADMISSION_LIMIT,
             MAX_QUEUE_ADMISSION_LIMIT,
         )
-        return concurrency, admission
+        retention = _bounded_setting(
+            stored.get(SETTING_HISTORY_RETENTION_DAYS),
+            DEFAULT_HISTORY_RETENTION_DAYS,
+            MIN_HISTORY_RETENTION_DAYS,
+            MAX_HISTORY_RETENTION_DAYS,
+        )
+        return concurrency, admission, retention
 
     async def save_queue_concurrency(
-        self, *, concurrency: object, admission: object
-    ) -> tuple[int, int]:
+        self, *, concurrency: object, admission: object, retention: object = None
+    ) -> tuple[int, int, int]:
         cleaned = {
             SETTING_DOWNLOAD_CONCURRENCY: str(
                 _validated_setting(
@@ -606,10 +616,18 @@ class ArchiveSettingsService:
                 )
             ),
         }
+        if retention is not None:
+            cleaned[SETTING_HISTORY_RETENTION_DAYS] = str(
+                _validated_setting(
+                    retention,
+                    "QUEUE_RETENTION_INVALID",
+                    "历史保留天数",
+                    MIN_HISTORY_RETENTION_DAYS,
+                    MAX_HISTORY_RETENTION_DAYS,
+                )
+            )
         await self._database.save_archive_settings(cleaned)
-        return int(cleaned[SETTING_DOWNLOAD_CONCURRENCY]), int(
-            cleaned[SETTING_QUEUE_ADMISSION_LIMIT]
-        )
+        return await self.queue_concurrency()
 
     async def telegraph_page_count_policy(self) -> str:
         """How a preview page whose count disagrees with `Pages` is handled.

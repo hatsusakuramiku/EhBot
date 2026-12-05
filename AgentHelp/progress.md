@@ -8086,3 +8086,29 @@ The settings page exposes 「种子并发数」 with the same bounds. Newly adde
 **Verification.** A twelve-file regression batch, with three existing tests updated where they encoded 「exactly one slot」 as a constant: the two shared-slot tests now pin `download_concurrency=1`, and the read-model budget runs on a bare service because the app's own background loops were counted alongside it. Linux container run of the queue files green. Version stays `0.3.0rc14`; schema `046`; no push, tag or release.
 
 **Not done in this phase.** The `app/runtime/supervisor.py` registry (the eleven `asyncio.create_task` loops still own their own intervals) and provider-level deficit round-robin. Both are in the proposal; both change timing or ordering across every background job, and neither is worth folding into a diff that already changes how many deliveries run at once. They are the first candidates for a later phase.
+## R110 — 有界增长与收口（0.3.0rc14 / schema047，2026-12-05）
+
+**Scope.** The last phase of the roadmap. Two tables that only ever grew now have a bound, and this is where the work that did **not** get done is recorded rather than left implied by a green suite.
+
+**Retention.** `queue_history_retention_days` (default 180, 0 = keep everything) is stored beside the other queue numbers and saved from the same 归档 panel. `app/downloads/retention.py` runs one maintenance pass at startup:
+
+* every command-receipt table is pruned to seven days -- they are replay protection, not history, and a key a week old cannot be replayed by anything that still holds it;
+* terminal jobs in FAILED / CANCELLED / CONVERSION_FAILED older than the window are deleted **only when they own no artifact**. A completed job keeps its row because the row owns the file, and `artifacts.job_id` is a foreign key, so the query states the intent instead of relying on the constraint to catch a mistake;
+* `PRAGMA optimize` runs at the end, which is the one statement SQLite documents as cheap and the thing that keeps the R107 indexes' statistics honest after a large delete.
+
+The pass is wrapped so housekeeping can never stop the service: a failure is logged as `queue_retention_failed` and boot continues.
+
+**Tests.** `tests/integration/test_queue_retention.py`: an old failure disappears while an old completion with a file and a recent failure both stay; `0` keeps everything; an old receipt goes while a recent one stays; and the triple round-trips with `QUEUE_RETENTION_INVALID` for an out-of-range window. **4 passed.** A 312-test batch across settings, API, database, observability and activity is green, and the retention, concurrency and settings files pass in the Linux container.
+
+**Verification.** Full suite run in the Linux container (`pytest tests`) as the phase's completion evidence -- the result is recorded in the R110 follow-up note if it disagrees with the batches. Version stays `0.3.0rc14`; schema `047`; no push, tag, release or deployment.
+
+## 未完成清单（R102–R110 结束时）
+
+Written down because a green suite is not the same as a finished roadmap. Each entry names what is missing and why it was not folded into the phase that proposed it.
+
+1. **`app/runtime/supervisor.py`.** The eleven background loops still own their own `asyncio.create_task`, interval and error handling; there is no registry, no per-job backoff and no `/api/v1/runtime`. Proposed for R108, deferred twice: changing when every background job runs is a change nothing in the current test suite would catch, and it deserves a phase of its own with a supervisor test harness.
+2. **Provider-level deficit round-robin.** The claim still orders by `priority, id`, so a large batch of one provider can starve another. The proposal's DRR needs a per-provider cursor table and a claim rewrite; it was not worth folding into R109's concurrency change.
+3. **`app/db/database.py` split** (≈2 300 lines) and **`AgentHelp/AGENTS.md` split** (132 KB). Both are mechanical and both are large; neither changes behaviour, and doing them at the end of a nine-phase run would have produced two unreviewable diffs.
+4. **Web UI leftovers.** The tag context menu still clamps its own coordinates instead of using the Popover API and anchor positioning (its jsdom script cannot run in this checkout); view transitions on HTMX swaps; and 128 inline `style=` attributes. R105/R106 delivered the tokens, layers, dialogs, container queries and platform details they were scoped for; these three were deferred with reasons in the R106 entry.
+5. **`queue_removals` retry/force-finish** and **torrent `WAITING_TORRENT` deadline**: the operation lifecycle now converges (R108), but a removal whose file cleanup fails is still only retried by the same budget, and a torrent that never finds a peer is only surfaced by the attention roll-up rather than expired into a state.
+6. **`queue_steps` consumers.** The rows are written (R108) but nothing reads percentiles yet; `/api/v1/queue/metrics` returns depth, ages and throughput only. A histogram endpoint is a small follow-up once there is real data to look at.

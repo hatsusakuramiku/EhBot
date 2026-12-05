@@ -597,3 +597,17 @@ SETTING_QUEUE_ADMISSION_LIMIT = "queue_admission_limit"
 DEFAULT_QUEUE_ADMISSION_LIMIT = 500
 MIN_QUEUE_ADMISSION_LIMIT = 0
 MAX_QUEUE_ADMISSION_LIMIT = 100_000
+
+#: How long a terminal job with nothing on disk is kept before the maintenance
+#: pass removes it (R110). The history tab is a query over `download_jobs`, and
+#: that table only ever grew; completed work keeps its rows because it owns
+#: artifacts, while failures and cancellations are the noise this bounds. Zero
+#: means keep everything.
+SETTING_HISTORY_RETENTION_DAYS = "queue_history_retention_days"
+DEFAULT_HISTORY_RETENTION_DAYS = 180
+MIN_HISTORY_RETENTION_DAYS = 0
+MAX_HISTORY_RETENTION_DAYS = 3650
+
+#: Command receipts are replay protection, not history: a key older than this
+#: cannot be replayed by any client that still holds it.
+RECEIPT_RETENTION_DAYS = 7

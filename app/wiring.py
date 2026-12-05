@@ -56,6 +56,7 @@ from app.connections.service import AccountService
 from app.conversion.service import ConversionService
 from app.downloads.archived import ArchivedWorkService
 from app.downloads.availability import eh_account_available
+from app.downloads.retention import purge_old_records
 from app.downloads.service import DownloadService
 from app.downloads.worker import WorkerAlreadyRunning, WorkerSession
 from app.downloads.execution import run_sync
@@ -502,6 +503,21 @@ def build_lifespan(
                 default_torrent_category=app_settings.torrent_category,
                 default_page_count_policy=app_settings.telegraph_page_count_policy,
             )
+            # R110: bounded growth. One pass at startup, before the workers take
+            # anything: expired receipts and artefact-less failures older than
+            # the retention window go, and `PRAGMA optimize` refreshes the
+            # statistics the new indexes rely on. A failure here must not stop
+            # the service -- it is housekeeping, not a prerequisite.
+            try:
+                _, _, retention_days = await archive_settings_service.queue_concurrency()
+                await asyncio.to_thread(
+                    purge_old_records, database, retention_days=retention_days
+                )
+            except Exception:  # noqa: BLE001 - housekeeping boundary
+                logging.getLogger(__name__).exception(
+                    "queue_retention_failed",
+                    extra={"error_code": "QUEUE_RETENTION_FAILED"},
+                )
             if app_settings.telegraph_enabled:
                 # A dedicated client with no cookies or auth headers: the page
                 # images come from third-party hosts that must never see a

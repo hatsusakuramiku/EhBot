@@ -101,6 +101,9 @@ def submission(action, payload):
         return {
             'download_concurrency': str(payload.get('download_concurrency') or '').strip(),
             'queue_admission_limit': str(payload.get('queue_admission_limit') or '').strip(),
+            'queue_history_retention_days': str(
+                payload.get('queue_history_retention_days') or ''
+            ).strip(),
         }
     return {}
 
@@ -227,6 +230,7 @@ class SettingsCommands:
                 await archive_service.save_queue_concurrency(
                     concurrency=values['download_concurrency'],
                     admission=values['queue_admission_limit'],
+                    retention=values['queue_history_retention_days'],
                 )
         except (SystemSettingsError, ArchiveSettingsError) as exc:
             # A same-key peer may have committed while preparation was in flight.
