@@ -16,6 +16,23 @@ SCRYPT_P = 1
 VERSION = 1
 
 
+def _scrypt_n() -> int:
+    """The scrypt cost, with an escape hatch for the test suite.
+
+    `2**14` costs ~100 ms per derivation on this host, and a test that stores a
+    handful of archive passwords pays it several times per case. The override
+    changes only the cost, never the construction: same salt, same parameters
+    otherwise, same envelope. A value outside the accepted range is ignored
+    rather than clamped, so a typo cannot quietly weaken a real deployment.
+    """
+    raw = os.getenv("ARCHIVE_VAULT_SCRYPT_N")
+    try:
+        value = int(raw) if raw is not None else SCRYPT_N
+    except ValueError:
+        return SCRYPT_N
+    return value if 2 <= value <= 2**20 else SCRYPT_N
+
+
 class VaultError(ValueError):
     """Raised when a stored password ciphertext cannot be opened."""
 
@@ -24,7 +41,7 @@ def _derive_key(master_key: bytes, salt: bytes, length: int) -> bytes:
     return hashlib.scrypt(
         master_key,
         salt=salt,
-        n=SCRYPT_N,
+        n=_scrypt_n(),
         r=SCRYPT_R,
         p=SCRYPT_P,
         dklen=length,

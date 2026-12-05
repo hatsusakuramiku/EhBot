@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import io
 from pathlib import Path
 import zipfile
@@ -52,6 +54,7 @@ def image_bytes(name: str, size: int = 64) -> bytes:
     return header + b"\x00" * max(size - len(header), 0)
 
 
+@lru_cache(maxsize=16)
 def real_jpeg_bytes(
     width: int = 320, height: int = 240, *, quality: int = 95
 ) -> bytes:
@@ -65,15 +68,21 @@ def real_jpeg_bytes(
     """
     from PIL import Image
 
-    image = Image.new("RGB", (width, height))
-    pixels = image.load()
-    for y in range(height):
-        for x in range(width):
-            pixels[x, y] = (
-                (x * 7 + y * 3) % 256,
-                (x * 13 + y * 5) % 256,
-                (x * x + y * y) % 256,
-            )
+    # Pillow's noise generator is C, the pixel loop it replaces was 6.5 million
+    # Python iterations for a 3600x1800 page -- 2.8 s of a 5.5 s test. The
+    # channels are the same noise field rotated and mirrored, which keeps the
+    # image detailed (a flat colour would compress to nothing and prove nothing)
+    # without the per-pixel work.
+    field = Image.effect_noise((width, height), 64)
+    second = Image.effect_noise((width, height), 96)
+    image = Image.merge(
+        "RGB",
+        (
+            field,
+            second,
+            field.transpose(Image.Transpose.FLIP_LEFT_RIGHT),
+        ),
+    )
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=quality, subsampling=0)
     return buffer.getvalue()
