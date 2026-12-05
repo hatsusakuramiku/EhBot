@@ -80,15 +80,35 @@ def attention_summary(jobs) -> dict[str, Any]:
     }
 
 
+def _age_label(seconds: int | None) -> str:
+    """A short, readable age. 「—」 means nothing is waiting, not zero seconds."""
+    if seconds is None:
+        return "—"
+    if seconds < 60:
+        return f"{seconds} 秒"
+    if seconds < 3600:
+        return f"{seconds // 60} 分钟"
+    if seconds < 86400:
+        return f"{seconds // 3600} 小时"
+    return f"{seconds // 86400} 天"
+
+
 async def queue_snapshot(service) -> dict[str, Any]:
     """Everything the activity queue and packaging tabs need, in one read.
 
     Both queues are fetched here so ``live`` and the attention roll-up cover
     them together: a packaging job waiting on a password is as much a reason to
     show the banner as a stalled download is.
+
+    R107 added the numbers underneath the lists. `counts` is what the tabs
+    label (how many rows are on screen), while `total` is the real depth: the
+    two differ as soon as more than fifty jobs exist, and before this the page
+    printed the capped number as though it were the total.
     """
     downloads = await service.list_active_jobs()
     packing = await service.list_active_pack_jobs()
+    statistics = await service.queue_statistics()
+    shown = len(downloads) + len(packing)
     return {
         "downloads": group_jobs(downloads),
         "packing": group_jobs(packing),
@@ -97,6 +117,17 @@ async def queue_snapshot(service) -> dict[str, Any]:
             "packing": len(packing),
         },
         "attention": attention_summary((*downloads, *packing)),
+        "total": statistics["total"],
+        "truncated": statistics["total"] > shown,
+        "depth": statistics["depth"],
+        "open_wait_count": len(statistics["open_waits"]),
+        "waits": statistics["open_waits"],
+        "stuck": statistics["stuck"],
+        "throughput_24h": statistics["throughput_24h"],
+        "oldest_pending_age_seconds": statistics["oldest_pending_age_seconds"],
+        "oldest_pending_age_label": _age_label(
+            statistics["oldest_pending_age_seconds"]
+        ),
         # False stops the client polling entirely. Read from the states rather
         # than from the groups so a stalled torrent still counts: it sits under
         # 需干预, but only another request can reveal that a peer appeared.
@@ -134,6 +165,20 @@ async def get_history(
         "total": len(jobs),
         "limit": limit,
     }
+
+
+@router.get("/queue/metrics")
+async def get_queue_metrics(request: Request) -> dict:
+    """Depth, ages, throughput and open waits for the instruments.
+
+    Declared before `/tasks/{task_id}`? No -- that path is a different prefix.
+    It does have to stay above nothing in particular; the shape is what matters:
+    counts by state, the oldest pending age, a 24-hour completion/failure count,
+    every unresolved wait and the rows past their deadline. No step timings yet:
+    they arrive with `queue_steps` in R108.
+    """
+    await deps.require_session(request)
+    return await deps.download_service(request).queue_statistics()
 
 
 @router.get("/tasks/{task_id}")

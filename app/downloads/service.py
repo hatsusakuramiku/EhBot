@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+from datetime import datetime, timezone
 from contextlib import nullcontext
 from pathlib import Path
 import time
@@ -16,11 +17,13 @@ from app.db.database import Database, title_subquery
 from app.downloads.models import (
     CONVERSION_STATE_COMPLETED,
     CONVERSION_STATE_FAILED,
+    CONVERSION_STATE_PENDING,
     DOWNLOAD_STATE_CANCELLED,
     DOWNLOAD_STATE_COMPLETED,
     DOWNLOAD_STATE_DOWNLOADING,
     DOWNLOAD_STATE_FAILED,
     DOWNLOAD_STATE_PAUSED,
+    DOWNLOAD_STATE_STOPPING,
     DOWNLOAD_STATE_PENDING,
     DOWNLOAD_STATE_WAITING_CONFIRMATION,
     DOWNLOAD_STATE_WAITING_TORRENT,
@@ -49,6 +52,31 @@ from app.downloads.worker import bind_claim, track_execution
 from app.downloads.budgets import local_available, remote_available, record_interruption
 from app.exhentai.errors import ExHentaiDownloadError
 from app.telegraph.models import TelegraphPageCountMismatch
+
+
+def _age_seconds(stamp: str | None, now: datetime) -> int | None:
+    """Seconds since a SQLite `CURRENT_TIMESTAMP`, or None when there is none.
+
+    SQLite writes `YYYY-MM-DD HH:MM:SS` in UTC without a zone marker, so it is
+    parsed explicitly rather than handed to `fromisoformat`, which would read it
+    as naive local time on one host and UTC on another.
+    """
+    if not stamp:
+        return None
+    try:
+        moment = datetime.strptime(str(stamp), "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        return None
+    return max(0, int((now - moment).total_seconds()))
+
+
+def _file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
 
 
 class DownloadService:
@@ -520,6 +548,85 @@ class DownloadService:
         if row is None:
             raise DownloadError("JOB_NOT_FOUND", "Task does not exist")
         return int(row[0])
+
+    async def queue_statistics(self) -> dict:
+        """Depth, ages, throughput and open waits, in one read.
+
+        The activity page's 队列体检 strip and `/api/v1/queue/metrics` both read
+        this. Depth is counted in SQL rather than taken from
+        `len(list_active_jobs())`: that query is capped at 50, which is why an
+        operator could not tell fifty waiting jobs from five hundred (R107).
+        """
+        return await run_sync(self._queue_statistics_sync)
+
+    def _queue_statistics_sync(self) -> dict:
+        with self._database.connection() as connection:
+            depth = {
+                str(state): int(count)
+                for state, count in connection.execute(
+                    "SELECT state, count(*) FROM download_jobs GROUP BY state"
+                )
+            }
+            oldest = connection.execute(
+                "SELECT MIN(created_at) FROM download_jobs WHERE state IN (?, ?)",
+                (DOWNLOAD_STATE_PENDING, CONVERSION_STATE_PENDING),
+            ).fetchone()[0]
+            completed, failed = connection.execute(
+                "SELECT sum(state IN ('COMPLETED', 'CONVERSION_COMPLETED')), "
+                "sum(state IN ('FAILED', 'CANCELLED', 'CONVERSION_FAILED')) "
+                "FROM download_jobs WHERE updated_at >= datetime('now', '-1 day')"
+            ).fetchone()
+            waits = [
+                {
+                    "wait_id": row[0],
+                    "task_id": row[1],
+                    "kind": row[2],
+                    "detail_json": row[3],
+                    "created_at": row[4],
+                    "job_id": row[5],
+                    "state": row[6],
+                }
+                for row in connection.execute(
+                    "SELECT w.wait_id, w.task_id, w.kind, w.detail_json, w.created_at, "
+                    "j.id, j.state FROM queue_waits w "
+                    "LEFT JOIN download_jobs j ON j.task_id = w.task_id "
+                    "WHERE w.resolved_at IS NULL ORDER BY w.created_at"
+                )
+            ]
+            stuck = [
+                {"job_id": row[0], "state": row[1], "updated_at": row[2]}
+                for row in connection.execute(
+                    "SELECT id, state, updated_at FROM download_jobs "
+                    "WHERE (state = ? AND updated_at < datetime('now', ?)) "
+                    "   OR (state = ? AND updated_at < datetime('now', ?)) "
+                    "   OR (state = ? AND updated_at < datetime('now', ?)) "
+                    "ORDER BY updated_at LIMIT 20",
+                    (
+                        DOWNLOAD_STATE_STOPPING,
+                        "-180 seconds",
+                        DOWNLOAD_STATE_WAITING_TORRENT,
+                        "-1 day",
+                        DOWNLOAD_STATE_WAITING_CONFIRMATION,
+                        "-30 days",
+                    ),
+                )
+            ]
+        now = datetime.now(timezone.utc)
+        return {
+            "depth": depth,
+            "total": sum(depth.values()),
+            "open_waits": waits,
+            "stuck": stuck,
+            # Terminal rows are never deleted, so a 24-hour window is the only
+            # throughput this schema can answer (R107 changes that in R110).
+            "throughput_24h": {
+                "completed": int(completed or 0),
+                "failed": int(failed or 0),
+            },
+            "oldest_pending_at": oldest,
+            "oldest_pending_age_seconds": _age_seconds(oldest, now),
+            "db_size_bytes": _file_size(self._database.path),
+        }
 
     def _fetch_jobs(self, where_sql: str, params) -> tuple[DownloadJobSummary, ...]:
         with self._database.connection() as connection:

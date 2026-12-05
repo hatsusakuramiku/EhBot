@@ -241,6 +241,8 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 
 **R106 implemented (2026-12-05):** `0.3.0rc14 / schema043` (version unchanged). Overlays are native `<dialog>` elements (`showModal()`, browser focus trap, `::backdrop`, `@close` returns focus, `autofocus` on 取消); the teleport sweep was deleted from `ui.js`. The table and key/value breakpoints are `@container` queries on `.ui-main`, and one section adds `text-wrap`, `scrollbar-gutter`, `content-visibility`, `dvh`/safe-area, `field-sizing`, `:user-invalid` and a `:has()` selection rule. Deferred with reasons in `progress.md`: popover menu, view transitions, inline-style sweep.
 
+**R107 implemented (2026-12-05):** `0.3.0rc14 / schema044` (version unchanged). Queue observability and the indexes behind it: six additive indexes (migration 044), `DownloadService.queue_statistics()` (depth, oldest pending, 24-hour throughput, open waits, stuck rows, database size), the activity snapshot extended with `total`/`truncated`/`depth`/`waits`/`stuck`, a `GET /api/v1/queue/metrics` endpoint and a 队列体检 strip on the activity page. `EXPLAIN QUERY PLAN` and a connection budget are now tests.
+
 | 阶段 | 版本 / 日期 | 一句话 | 基线 | 定位 |
 |------|------------|--------|------|------|
 | R98 / P11 | 0.3.0rc14 / 2026-10-16 | Bounded approval rotation, thumbnail PENDING race fix, lock-free ComicInfo preparation, fair metadata synchronization | 131 focused tests passed | `progress.md` R98, `P11_REMAINING_DEFECTS_AUDIT.md` |
@@ -252,3 +254,4 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 | R104 | 0.3.0rc14 / 2026-12-05 | 页数不一致改为挂起确认：三态策略、`WAITING_CONFIRMATION`、`queue_waits`、共享 `confirm-pages` 命令、迁移 043 | 293 定向批次 + 11 新用例；Linux 容器 green | `progress.md` R104, `TELEGRAPH_PAGE_COUNT_CONFIRMATION_PROPOSAL.md` |
 | R105 | 0.3.0rc14 / 2026-12-05 | 设计地基：oklch + `light-dark()` 单份配色、`@layer` 顺序、1.2 字阶、圆角收紧、资源戳与 immutable 缓存、计算式对比度测试 | 350 条 UI 批次 + 34 条对比度断言；Linux 容器 green | `progress.md` R105, `WEB_UI_V2_PROPOSAL.md` |
 | R106 | 0.3.0rc14 / 2026-12-05 | 组件与动效：原生 `<dialog>` 替换自制遮罩并删除 teleport 清理、表格/kv 改容器查询、`text-wrap`/`content-visibility`/`dvh`/`:has()` 等平台细节 | ui_shell 26 + 对比度 34 + 138 条页面批次；Linux 容器 green | `progress.md` R106, `WEB_UI_V2_PROPOSAL.md` |
+| R107 | 0.3.0rc14 / 2026-12-05 | 队列可观测与索引：六个索引（044）、`queue_statistics`（深度/最老/吞吐/等待/卡住/体积）、快照扩容、`/queue/metrics`、活动页体检条 | 173 条回归批次 + 7 条新用例（含 EXPLAIN 与连接预算） | `progress.md` R107, `QUEUE_V3_PROPOSAL.md` |
