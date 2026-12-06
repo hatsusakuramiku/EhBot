@@ -161,7 +161,8 @@
       </div>
       <div class="ui-field">
         <label for="ai-url">基础 API 地址</label>
-        <input class="ui-input" id="ai-url" name="base_url" value="{{ provider_draft_value('', 'base_url', '') }}" required placeholder="https://api.openai.com/v1">
+        <input class="ui-input" id="ai-url" name="base_url" value="{{ provider_draft_value('', 'base_url', '') }}" required placeholder="https://api.openai.com/v1 或 https://api.minimax.cn/v1" list="ai-url-examples">
+        <datalist id="ai-url-examples"><option value="https://api.openai.com/v1"><option value="https://api.minimax.cn/v1"><option value="https://api.deepseek.com/v1"><option value="https://api.moonshot.cn/v1"></datalist>
         <small class="ui-hint">填到版本段为止，本服务自行追加 <code>/chat/completions</code>。</small>
       </div>
       <div class="ui-field">

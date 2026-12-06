@@ -158,11 +158,16 @@ class AiClientError(AiError):
         key_fault: bool = False,
         retryable: bool = False,
         status: int | None = None,
+        #: What was requested, in our own words (endpoint and model). Safe to
+        #: store and show: it never contains the provider's response body, so
+        #: the 「不要把上游原文写进数据库」 rule still holds.
+        hint: str | None = None,
     ) -> None:
         super().__init__(code, message)
         self.key_fault = key_fault
         self.retryable = retryable
         self.status = status
+        self.hint = hint
 
 
 def _provider_message(response: httpx.Response) -> str:
@@ -282,7 +287,9 @@ async def _collect_stream(response: httpx.Response) -> str:
     return joined
 
 
-def _classify_status(status: int, detail: str) -> AiClientError:
+def _classify_status(
+    status: int, detail: str = "", *, url: str = "", model: str = ""
+) -> AiClientError:
     """Map an HTTP failure onto the code that decides what happens next."""
     suffix = f"：{detail}" if detail else ""
     if status in (401, 403):
@@ -300,10 +307,15 @@ def _classify_status(status: int, detail: str) -> AiClientError:
             status=status,
         )
     if status == 404:
+        where = f"URL {url}" if url else ""
+        which = f"model={model}" if model else ""
+        named = "; ".join(part for part in (where, which) if part)
         return AiClientError(
             AI_MODEL_MISSING,
-            f"AI 供应商没有这个模型（HTTP 404）{suffix}",
+            f"AI 供应商没有这个模型（HTTP 404）{suffix}"
+            + (f" [{named}]" if named else ""),
             status=status,
+            hint=named or None,
         )
     if status >= 500:
         return AiClientError(
@@ -426,7 +438,7 @@ class OpenAiCompatibleClient:
                 )
             else:
                 if status >= 400:
-                    last = _classify_status(status, detail)
+                    last = _classify_status(status, detail, url=url, model=self._model)
                 else:
                     return text
             if not last.retryable or attempt >= self._max_retries:

@@ -787,6 +787,8 @@ class AiProviderService:
     async def verify_captured(self, provider, model, key_envelopes=None, *, operation_id=None) -> AiVerification:
         """Verify an admitted configuration; late results cannot touch its replacement."""
         model_id = model.model_id
+        #: What we requested, when the failure knows (endpoint and model).
+        hint: str | None = None
         try:
             answer = await self._ask(
                 provider,
@@ -805,18 +807,24 @@ class AiProviderService:
                 key_envelopes=key_envelopes,
             )
         except AiError as exc:
+            hint = getattr(exc, "hint", None)
             result = AiVerification(ok=False, code=exc.code, message=exc.public_message)
         else:
             try:
                 extract_json_object(answer.text)
             except AiError as exc:
+                hint = getattr(exc, "hint", None)
                 result = AiVerification(ok=False, code=exc.code, message=exc.public_message)
             else:
                 result = AiVerification(ok=True, code=AI_VERIFY_OK,
                     message=f"验证通过（{answer.provider_name} / {answer.model_name}）")
         stored = await self._database.mark_ai_model_verified(
             model_id, ok=result.ok,
-            error=None if result.ok else (result.code if operation_id else f'{result.code}: {result.message}'),
+            error=None
+            if result.ok
+            else f"{result.code}: {hint}"
+            if (operation_id and hint)
+            else (result.code if operation_id else f'{result.code}: {result.message}'),
             expected=model, provider=provider, operation_id=operation_id,
         )
         if not stored:
