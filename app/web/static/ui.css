@@ -1188,9 +1188,15 @@ canvas {
 
 /* R106: the drawer and the confirm dialog are native `<dialog>` elements. The
    top layer, the focus trap, Escape and `::backdrop` come from the browser, so
-   this section is positioning and paint only. `[open]` is what keeps a closed
-   dialog out of the layout: the UA's `display: none` loses to a bare class
-   rule. */
+   this section is positioning and paint only.
+
+   R124: the closed state is stated explicitly. The UA sheet says
+   `dialog:not([open]) { display: none }`, but an *author* rule setting
+   `display` on the bare class wins over it -- so `.ui-dialog { display: grid }`
+   alone rendered every confirmation inline at the top-left of the page, looking
+   "open" while `close()` did nothing (the element was never open). The
+   `:not([open])` rules below are the fix, and `[open]` keeps the layout rule
+   scoped to the state it belongs to. */
 .ui-drawer::backdrop,
 .ui-dialog::backdrop { background: var(--t-scrim); }
 
@@ -1210,6 +1216,8 @@ canvas {
   box-shadow: var(--shadow-lg);
 }
 .ui-drawer[open] { display: flex; }
+.ui-drawer:not([open]),
+.ui-dialog:not([open]) { display: none; }
 .ui-drawer[data-side="left"] { inset: 0 auto 0 0; border-left: 0; border-right: 1px solid var(--t-line); width: min(320px, 88%); }
 .ui-drawer[data-side="bottom"] {
   inset: auto 0 0 0;

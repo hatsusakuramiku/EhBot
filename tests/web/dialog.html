@@ -1,0 +1,40 @@
+<!doctype html>
+<!--
+  R124: a fixture for the confirmation dialog, rendered from the same markup the
+  `ui.confirm` macro emits. It exists because the defect this guards against is
+  a *rendering* one -- a closed `<dialog>` styled with `display` by an author
+  rule is laid out even though the UA sheet says `display: none` -- and no Python
+  test can see that. `tests/web/dialog.cjs` drives it in a real Chromium.
+-->
+<html lang="zh-CN" class="ui-root">
+<head>
+  <meta charset="utf-8">
+  <title>dialog fixture</title>
+  <link rel="stylesheet" href="../../app/web/static/ui.css">
+</head>
+<body>
+<div class="ui-shell">
+  <main class="ui-main">
+    <div x-data="{ trigger: null }">
+      <button class="ui-btn" data-variant="danger" type="button" id="trigger"
+              @click="trigger = $el; $refs.dialog.showModal(); $nextTick(() => $refs.dismiss.focus())">彻底删除</button>
+      <dialog class="ui-dialog" x-ref="dialog" aria-labelledby="dlg-test"
+              @close="trigger && trigger.focus()"
+              @click="if ($event.target === $el) $el.close()">
+        <div class="ui-dialog-panel">
+          <h2 class="ui-dialog-title" id="dlg-test">彻底删除并删除文件</h2>
+          <p class="ui-dialog-body">除候选的全部记录外，还会删除已下载的压缩包与已归档的 CBZ；此操作不可恢复。</p>
+          <div class="ui-dialog-foot">
+            <button class="ui-btn" type="button" x-ref="dismiss" data-dialog-close id="cancel"
+                    @click="$refs.dialog.close()">取消</button>
+            <button class="ui-btn" data-variant="danger" type="button" id="confirm">确认删除文件</button>
+          </div>
+        </div>
+      </dialog>
+    </div>
+  </main>
+</div>
+<script defer src="../../app/web/static/vendor/alpine-3.14.8.min.js"></script>
+<script defer src="../../app/web/static/ui.js"></script>
+</body>
+</html>

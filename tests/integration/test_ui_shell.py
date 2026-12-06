@@ -597,6 +597,27 @@ def test_no_template_carries_an_inline_style() -> None:
     assert not offenders, offenders
 
 
+def test_a_closed_dialog_is_stated_to_be_hidden() -> None:
+    """R124: the closed state needs an explicit rule with real specificity.
+
+    `<dialog>` is laid out by the UA's `dialog:not([open]) { display: none }`
+    -- which an author rule loses to. `.ui-dialog { display: grid }` therefore
+    kept every confirmation on screen, inline at the top-left, while `close()`
+    did nothing because the element was never open. `tests/web/dialog.cjs` checks
+    this in Chromium; this test is the cheap guard for people without a browser
+    install, and it fails on a `:where(...)` version of the rule too, because
+    that has zero specificity.
+    """
+    stylesheet = (
+        Path(__file__).resolve().parents[2] / "app" / "web" / "static" / "ui.css"
+    ).read_text(encoding="utf-8")
+    assert ".ui-dialog:not([open])" in stylesheet
+    assert ".ui-drawer:not([open])" in stylesheet
+    closed_rule = stylesheet.split(".ui-dialog:not([open])", 1)[1].split("}", 1)[0]
+    assert "display: none" in closed_rule
+    assert ":where(.ui-dialog:not([open])" not in stylesheet
+
+
 def test_the_shell_uses_native_dialogs_and_does_not_sweep_teleports() -> None:
     """R106 replaced the teleport machinery with `<dialog>`.
 
