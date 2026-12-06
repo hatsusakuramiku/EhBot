@@ -316,11 +316,18 @@
     <button class="ui-btn" {% if variant %}data-variant="{{ variant }}"{% endif %}
             {% if size %}data-size="{{ size }}"{% endif %}
             {% if hint %}title="{{ hint }}"{% endif %}
-            type="button" @click="trigger = $el; $refs.dialog.showModal()">{{ label }}</button>
-    {#- Native modal (R106): the browser traps focus and closes on Escape, and
-        `autofocus` on 取消 is what puts the safe choice under the first Enter.
-        The dialog is no longer teleported, so `form=` and `formaction=` reach
-        the page's own form without a reconnection step. -#}
+            type="button"
+            @click="trigger = $el; $refs.dialog.showModal(); $nextTick(() => $refs.dismiss.focus())">{{ label }}</button>
+    {#- Native modal (R106): the browser traps focus and closes on Escape. The
+        dialog is no longer teleported, so `form=` and `formaction=` reach the
+        page's own form without a reconnection step.
+
+        Focus lands on 取消 rather than the destructive button, and it is moved
+        there by `$nextTick` above rather than with the `autofocus` attribute.
+        `autofocus` inside a *closed* `<dialog>` is what made this dialog open by
+        itself: Chromium honours the attribute on load by opening the element
+        non-modally, so every page with one of these showed the confirmation
+        without anyone pressing anything (R123). -#}
     <dialog class="ui-dialog" x-ref="dialog" aria-labelledby="{{ dialog_id }}"
             @close="trigger && trigger.focus()"
             @click="if ($event.target === $el) $el.close()">
@@ -328,7 +335,7 @@
         <h2 class="ui-dialog-title" id="{{ dialog_id }}">{{ title }}</h2>
         <p class="ui-dialog-body">{{ body }}</p>
         <div class="ui-dialog-foot">
-          <button class="ui-btn" type="button" x-ref="dismiss" autofocus
+          <button class="ui-btn" type="button" x-ref="dismiss" data-dialog-close
                   @click="$refs.dialog.close()">取消</button>
           {% if action %}
             <form method="{{ method }}" action="{{ action }}"

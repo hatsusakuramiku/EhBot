@@ -388,7 +388,11 @@ def test_a_confirmation_opens_on_cancel_not_on_the_destructive_button(
         client.__exit__(None, None, None)
 
     assert 'x-ref="dismiss"' in body
-    assert 'x-ref="dismiss" autofocus' in body
+    # R123: focus is moved by `$nextTick` on open, not by `autofocus` -- an
+    # `autofocus` inside a closed dialog makes Chromium open it on load.
+    assert not re.search(r"<[^>]*\bautofocus\b[^>]*>", body)
+    assert "$nextTick(() => $refs.dismiss.focus())" in body
+    assert "data-dialog-close" in body
 
 
 def test_no_link_carries_a_state_only_a_button_can_have(tmp_path: Path) -> None:
@@ -582,13 +586,13 @@ def test_no_template_carries_an_inline_style() -> None:
     templates = Path(__file__).resolve().parents[2] / "app" / "web" / "templates"
     #: One exception, and it has to stay one: a skeleton's width is a runtime
     #: value a caller passes in, and no class can express an arbitrary width.
-    allowed = {"components\\ui.html:381", "components/ui.html:381"}
+    allowed_content = {"style=\"width: {{ width }}\""}
     offenders = [
         f"{path.relative_to(templates)}:{number}"
         for path in templates.rglob("*.html")
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if 'style="' in line
-        and f"{path.relative_to(templates)}:{number}" not in allowed
+        and not any(ok in line for ok in allowed_content)
     ]
     assert not offenders, offenders
 
@@ -618,7 +622,12 @@ def test_the_shell_uses_native_dialogs_and_does_not_sweep_teleports() -> None:
     # Focus has to come back to the trigger; the browser closes the dialog, not us.
     assert macros.count("@close=\"trigger && trigger.focus()\"") == 2
     # The safe choice is the one under the first Enter.
-    assert "x-ref=\"dismiss\" autofocus" in macros
+    # R123: focus is moved by `$nextTick` on open. `autofocus` inside a closed
+    # dialog makes Chromium open it on page load, which is the bug that made
+    # every work page show the delete confirmation by itself.
+    assert not re.search(r"<[^>]*\bautofocus\b[^>]*>", macros)
+    assert macros.count("$nextTick(() => $refs.dismiss.focus())") == 1
+    assert "data-dialog-close" in macros
 
 
 def test_controls_are_border_box_and_cannot_exceed_their_parent() -> None:

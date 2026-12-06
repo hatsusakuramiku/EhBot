@@ -8333,3 +8333,15 @@ docker push hsmk/ehbot:latest
 ```
 
 若目标是别的命名空间（例如 GHCR 的 `ghcr.io/<owner>/ehbot`），告知仓库名后重命名再推即可（本地镜像 ID 不变）。
+## R123 修补 — 确认框自己弹出且取消无效（0.3.0rc14 / schema049，2026-12-06）
+
+**现象.** 作品详情页（`/works/{id}`）无论是否下载完成都会自动弹出「彻底删除并删除文件」确认框，且点「取消」关不掉。
+
+**根因.** R106 把确认框改成原生 `<dialog>` 时，把「打开时焦点落在取消上」实现成了 `autofocus` 属性。HTML 规定 `autofocus` 只在对话框打开时生效，但 **Chromium 在页面加载时对「关闭状态的 `<dialog>` 内部的 `autofocus` 元素」会把这个 dialog 以非模态方式打开**——所以每个带删除按钮的页面一进来就弹出确认框（截图里它浮在左上角、没有 backdrop，正是非模态）。「取消」无效是因为它只挂了 Alpine 的 `@click="$refs.dialog.close()"`，而这个对话框是被浏览器自己打开的，脚本初始化时序上并不保证该绑定已生效，于是点了没反应。
+
+**修法.**
+- 去掉 `autofocus`；改为在触发器里 `showModal()` 之后 `$nextTick(() => $refs.dismiss.focus())`，焦点仍然落在安全选项上；
+- 取消按钮加 `data-dialog-close`，`ui.js` 用**委托监听**关掉它所在的 `dialog`，不再依赖 Alpine 是否初始化成功——这样即使脚本出错、或对话框被浏览器自行打开，取消也能关；
+- `test_ui_shell` 的断言改为「模板里不出现 `autofocus` 属性」「存在 `$nextTick(...dismiss.focus())`」「取消按钮带 `data-dialog-close`」，并顺手把内联样式的白名单从「第 381 行」改成按内容匹配（行号会随注释漂移）。
+
+**Verification.** `test_ui_shell` 28 条通过；DOM 脚本（realtime、accounts）通过；单测 + 作品详情/已下载/候选/活动页共 **1446 条 0 失败**。版本 `0.3.0rc14` 之外另有本轮的 `0.3.1-pre` 版本提交（`349077a`）。镜像已重建为 `hsmk/ehbot:latest`，本地容器已用新镜像重启，可复测。

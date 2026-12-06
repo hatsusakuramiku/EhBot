@@ -336,6 +336,16 @@
 
   function bind() {
     document.addEventListener("click", function (event) {
+      /* R123: closing a dialog must not depend on Alpine having initialised.
+       * A `data-dialog-close` button closes its own dialog here, so a page
+       * whose script failed -- or a dialog the browser opened by itself
+       * because of an `autofocus` attribute -- still has a working cancel. */
+      var closer = event.target.closest("[data-dialog-close]");
+      if (closer) {
+        var owner = closer.closest("dialog");
+        if (owner && typeof owner.close === "function") owner.close();
+        if (owner) return;
+      }
       var themeButton = event.target.closest("[data-theme-option]");
       if (themeButton) {
         applyTheme(themeButton.dataset.themeOption);
