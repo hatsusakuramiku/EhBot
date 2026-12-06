@@ -8345,3 +8345,4 @@ docker push hsmk/ehbot:latest
 - `test_ui_shell` 的断言改为「模板里不出现 `autofocus` 属性」「存在 `$nextTick(...dismiss.focus())`」「取消按钮带 `data-dialog-close`」，并顺手把内联样式的白名单从「第 381 行」改成按内容匹配（行号会随注释漂移）。
 
 **Verification.** `test_ui_shell` 28 条通过；DOM 脚本（realtime、accounts）通过；单测 + 作品详情/已下载/候选/活动页共 **1446 条 0 失败**。版本 `0.3.0rc14` 之外另有本轮的 `0.3.1-pre` 版本提交（`349077a`）。镜像已重建为 `hsmk/ehbot:latest`，本地容器已用新镜像重启，可复测。
+**镜像推送成功（同日补记）.** 上一轮记录里「`docker push` 被拒绝」这次不再成立：登录态就绪后重推成功，`hsmk/ehbot:latest` 已上 Docker Hub，registry digest `sha256:785027efe43fb4e3613ac75da491eab1bb00bb886be32b1e83c43e88db0ecbb7`，本地镜像 ID `993cdecb3900`（含 R123 的确认框修复）。本次未提升版本号，仍为 `0.3.1-pre`；本地容器 `ehbot-test` 已在用该镜像运行（`Up`，`hsmk/ehbot:latest`）。
