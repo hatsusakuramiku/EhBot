@@ -260,12 +260,16 @@ def work_timeline(actions, jobs) -> list[dict[str, Any]]:
                 # A job's own reason to exist on the timeline is what went wrong
                 # with it; a healthy task says everything through its state.
                 "reason": job.error_message,
-                "actions": {
-                    "retry": job.is_retryable,
-                    "pause": job.is_pausable,
-                    "resume": job.state == "PAUSED",
-                    "cancel": job.is_cancellable,
-                },
+                # R128: the two numbers the question is about. The node used
+                # to omit them as well, so the confirm form had nothing to
+                # print and `node.page_count` raised on render.
+                "page_count": payload["page_count"],
+                # R128: the node borrows the summary's actions instead of
+                # re-listing four of them. Re-listing is what kept the R104
+                # page-count question -- and R127's 「按实际页数继续」 -- off
+                # this page entirely: both flags were computed and then
+                # dropped here, so the template's conditions were never true.
+                "actions": payload["actions"],
             }
         )
     for entry in actions:

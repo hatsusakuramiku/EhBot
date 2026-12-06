@@ -427,12 +427,14 @@ def test_a_job_contributes_one_node_carrying_its_actions() -> None:
     node = nodes[0]
     assert node["kind"] == "JOB"
     assert node["state"]["code"] == "PENDING"
-    assert node["actions"] == {
-        "retry": False,
-        "pause": True,
-        "resume": False,
-        "cancel": True,
-    }
+    # R128: the node carries the summary's whole action map, so the
+    # page-count verbs reach the template instead of being recomputed here.
+    assert node["actions"]["retry"] is False
+    assert node["actions"]["pause"] is True
+    assert node["actions"]["resume"] is False
+    assert node["actions"]["cancel"] is True
+    assert node["actions"]["confirm_pages"] is False
+    assert "ignore_pages" in node["actions"]
 
 
 def test_a_failed_job_says_why_on_its_own_node() -> None:

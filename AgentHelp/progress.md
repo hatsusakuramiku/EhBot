@@ -8361,3 +8361,10 @@ docker push hsmk/ehbot:latest
 `job_summary.actions` 增加 `ignore_pages`：`TELEGRAPH` 任务且（有等待 或 `FAILED` 且 `error_code` 以 `TELEGRAPH_PAGE_COUNT` 开头）。详情页时间线在该情况下显示「按实际页数继续」，与「按 N 页继续」互斥显示（停着的时候用后者，已经失败的时候用前者）。
 
 **Verification.** `tests/integration/test_page_count_confirmation.py` 新增一条：parked → 点 ignore-pages → 同一任务跑完、等待被 admin 结掉、产物落地。队列/缺页/下载三套 33 条全绿；单测 + 作品详情 + 活动页 + 外壳 + 缺页共 **1413 条 0 失败**。版本与 schema 未动。
+## R128 — 详情页那两个缺页按钮其实从来没渲染过（0.3.0rc14 / schema049，2026-12-06）
+
+**真因.** 详情页时间线的节点不是 `job_summary` 的拷贝，而是 `work_timeline()` 里**自己重建了一个只有四个键的 `actions`**（`retry/pause/resume/cancel`）。R104 的 `confirm_pages`、R127 的 `ignore_pages` 都被算出来又在这里丢掉，模板里 `node.actions.confirm_pages` / `node.actions.ignore_pages` 永远是 undefined——所以无论任务停在「等待确认」还是已经 404 式失败，页面上都不会出现任何缺页按钮。同时节点也没带 `page_count`，即便条件成立，`node.page_count.found` 也会在渲染时抛 UndefinedError。
+
+**修法.** 节点直接借用 `payload["actions"]`（一次算好，页面与 API 不会各算一套），并补上 `payload["page_count"]`。模板无需改动。
+
+**Verification.** 新增 `tests/integration/test_work_detail_ignore_pages.py` 两条端到端：失败态显示「按实际页数继续」、停着态显示「按 2 页继续」——这两条在修之前都是红的（第一条红了两次：先没有 `ignore_pages`，补上后又因为没有 `page_count` 而 500）。单测 + 作品详情 + 活动 + 外壳 + 缺页 + 下载共 **1436 条 0 失败**。版本与 schema 未动。
