@@ -8298,3 +8298,24 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 **Verification.** 单测 1308 条（唯一失败是既有的 `os.replace` Windows 抖动，单跑通过，38.9 秒）；集成 386 条（候选、审核、作品详情、已下载、API、设置、活动、认证、数据库、自动审批两文件、下载）全绿。版本 `0.3.0rc14`，无迁移，不推送、不打 tag。
 
 **剩余.** 队列域（`_claim_pending_job_sync`、`queue_*`、`operation`/`attempt`/`removal`/`lease` 相关）仍在 `database.py` 里，约 300 行，与下载服务共享锁语义，需要单独一轮并配 `test_queue_*` 全套回归。
+## R122 — 来源与工具档案拆出，`database.py` 634 行（0.3.0rc14 / schema049，2026-12-06）
+
+**Scope.** 把 `database.py` 里最后两个成块的域搬走，剩下的是它真正该做的那部分。
+
+| 模块 | 内容 | 方法数 |
+|---|---|---|
+| `app/db/source_store.py` | Telegram 来源（配置、批量增改、停用、游标、发现）与原始更新收件箱 | 29 |
+| `app/db/tool_profile_store.py` | 归档工具档案的读取与状态 | 6 |
+
+**结果.** `database.py` **634 行**：连接管理、`initialize`/迁移执行、`schema_version`、可写检查、`maintain_titles`、`_safe_json` 与少量核心查询——就是「数据库本身」。九个 store 模块合计约 4 800 行，按域分开：
+
+```
+ai_store 789   candidate_store 1344  source_store 618   credential_store 584
+archive_path_store 415  work_store 350  review_store 319  tool_profile_store 194  settings_store 133
+```
+
+**一处记录更正.** R121 里写「队列域仍在 `database.py`」是错的：认领、操作、租约那些方法一直在 `DownloadService`/`QueueControl` 里，`Database` 从不持有它们（`grep claim` 在 `database.py` 里为 0）。R121 的实际剩余项就是 R122 这两个域，已全部完成。
+
+**Verification.** 单测 1308 条 0 失败；集成 443 条（候选、审核、作品详情、已下载、API、设置、活动、认证、数据库、下载、连接管理、来源规则、来源页、候选摄取）全绿。版本 `0.3.0rc14`，无迁移，不推送、不打 tag。
+
+**收尾.** R116 到现在，`Database` 从 4 944 行拆成 634 行核心 + 9 个按域模块，对外接口未变（所有调用点、`app/api` 从 `app.db.database` 的导入都保持有效）。
