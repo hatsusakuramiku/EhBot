@@ -23,6 +23,19 @@ from app.ai.models import (
 )
 from app.archive.models import ArchivePasswordEntry, ArchivePathRule, ToolProfile
 from app.db.ai_store import AiCatalogueStore
+from app.db.credential_store import CredentialStore
+from app.db.settings_store import SettingsStore
+from app.db.work_store import WorkStore
+from app.db.sql import (
+    METADATA_SOURCE_RANK_SQL,
+    SortSpec,
+    order_by,
+    TITLE_SOURCE_SETTING_KEY,
+    _DOWNLOADED_SELECT,
+    _TITLE_LANGUAGE_SQL,
+    _TITLE_SUBQUERY,
+    title_subquery,
+)
 from app.db.rows import (
     _AI_CHAIN_SELECT,
     _AI_MODEL_COLUMNS,
@@ -73,29 +86,6 @@ from app.review.models import (
 )
 
 
-def _api_credential_from_row(row) -> ApiCredential:
-    """One `api_credentials` row, in the column order every reader selects.
-
-    Written once because four readers (lookup, active key, family revoke and the
-    tests) must agree on it; a second hand-written index map is how a column
-    gets swapped without anything failing loudly.
-    """
-    return ApiCredential(
-        id=int(row[0]),
-        kind=str(row[1]),
-        label=str(row[2]),
-        public_id=str(row[3]),
-        secret_hash=str(row[4]),
-        family_id=str(row[5] or ""),
-        created_at=row[6],
-        last_used_at=row[7],
-        expires_at=int(row[8]) if row[8] is not None else None,
-        revoked_at=row[9],
-        rotated_from=int(row[10]) if row[10] is not None else None,
-        auth_epoch=int(row[11]),
-    )
-
-
 #: Status -> counter key. This is the single place a candidate state is mapped
 #: to the name the interface uses for its tab badges, so a new state shows up
 #: in the dashboard by editing one dict instead of three call sites.
@@ -139,34 +129,7 @@ class DuplicateTorrentCandidate(DuplicateCandidateError):
     label = "磁力链接"
 
 
-@dataclass(frozen=True, slots=True)
-class SortSpec:
-    """One sortable order, both ways round.
 
-    Two whole ORDER BY bodies rather than an expression plus a direction: a
-    stable tiebreak carries its own direction and must not flip with the primary
-    column (`title_value IS NULL` always sorts missing titles last, whichever way
-    the title itself runs). `default` is what a request that names no direction
-    gets -- 「最新发现」 already means descending, and the URL does not have to
-    spell that out.
-    """
-
-    asc: str
-    desc: str
-    default: str = "desc"
-
-
-def order_by(
-    sorts: Mapping[str, SortSpec],
-    key: str,
-    direction: str | None,
-    fallback: str = "newest",
-) -> str:
-    """The ORDER BY body for one request. Whitelisted: an unknown key falls back
-    rather than reaching the statement text."""
-    spec = sorts.get(key) or sorts[fallback]
-    chosen = direction if direction in SORT_DIRECTIONS else spec.default
-    return spec.desc if chosen == "desc" else spec.asc
 
 
 def sort_direction(
@@ -201,7 +164,7 @@ CANDIDATE_SORT_ORDERS: dict[str, SortSpec] = {
 #: spelled here rather than imported from `app.archive.service`, which imports
 #: `app.conversion`, which imports this module -- a real cycle. A test pins the
 #: two together so the copy cannot rot.
-TITLE_SOURCE_SETTING_KEY = "library_title_source"
+
 
 #: `system_settings` row that records the one-time R62 title repair.
 TITLE_MAINTENANCE_KEY = "title_maintenance_v1"
@@ -210,11 +173,6 @@ TITLE_MAINTENANCE_KEY = "title_maintenance_v1"
 #: means), `0` when it is English. Read inside the query rather than passed in,
 #: so every list -- candidates, downloaded, dedup, the detail page -- follows
 #: the setting without ten call sites having to remember to carry it.
-_TITLE_LANGUAGE_SQL = (
-    "CASE (SELECT value FROM archive_settings "
-    f"WHERE key = '{TITLE_SOURCE_SETTING_KEY}') "
-    "WHEN 'english' THEN 0 ELSE 1 END"
-)
 
 #: Trust order of `metadata_values.value_source`, as a SQL fragment (R62).
 #:
@@ -226,13 +184,6 @@ _TITLE_LANGUAGE_SQL = (
 #: `app/conversion` instead of being written out twice. `AI` (R83) sits just
 #: below the operator's own manual-add, above a torrent's contents: a model's
 #: guess is better than a filename but worse than anything the gallery said.
-METADATA_SOURCE_RANK_SQL = (
-    "CASE mv.value_source WHEN 'EXHENTAI' THEN 7 WHEN 'OPERATOR' THEN 6 "
-    "WHEN 'MANUAL_ADD' THEN 5 WHEN 'AI' THEN 4 "
-    "WHEN 'EH_TORRENT' THEN 3 "
-    "WHEN 'TELEGRAPH' THEN 3 WHEN 'FILENAME' THEN 2 "
-    "WHEN 'TELEGRAM' THEN 1 WHEN 'INFERRED' THEN 0 ELSE 0 END"
-)
 
 #: How a work's name is chosen out of everything its candidate collected (R62).
 #:
@@ -250,28 +201,8 @@ METADATA_SOURCE_RANK_SQL = (
 #:
 #: Built rather than pasted because the same resolution is read by six queries,
 #: and six copies is exactly how they came to disagree.
-_TITLE_SUBQUERY = (
-    "(SELECT mv.field_value FROM metadata_values mv "
-    " WHERE mv.candidate_id = {candidate} "
-    " AND mv.field_name IN ('Title', 'JapaneseTitle') "
-    " ORDER BY mv.is_manual DESC, "
-    " CASE mv.field_name WHEN 'JapaneseTitle' THEN {language} "
-    " ELSE 1 - {language} END DESC, "
-    " " + METADATA_SOURCE_RANK_SQL + " DESC, "
-    " mv.confidence DESC, mv.created_at DESC LIMIT 1)"
-)
 
 
-def title_subquery(candidate_ref: str) -> str:
-    """The shared title resolution, for one candidate reference.
-
-    `candidate_ref` is the SQL expression naming the candidate -- `c.id`,
-    `cm.candidate_id` or a bound `?` -- so a query without an alias for
-    `candidates` can still use the same resolution.
-    """
-    return _TITLE_SUBQUERY.format(
-        candidate=candidate_ref, language=_TITLE_LANGUAGE_SQL
-    )
 
 
 #: Projection shared by the paged and legacy candidate queries. Both read the
@@ -351,98 +282,6 @@ DOWNLOADED_SORT_ORDERS: dict[str, SortSpec] = {
 #: `LEFT JOIN` on both artifacts: a work with no CBZ yet is precisely what the
 #: 未打包 filter is for, so an inner join would hide the rows the page exists to
 #: show.
-_DOWNLOADED_SELECT = (
-    "SELECT c.id, dj.id AS job_id, dj.provider, dj.state, "
-    + title_subquery("c.id")
-    + " AS title_value, "
-    "arch.path, arch.size_bytes AS archive_size, "
-    "pack.id AS pack_job_id, pack.state AS pack_state, "
-    "pack.error_code, pack.error_message, "
-    "cbz.path AS cbz_path, cbz.size_bytes, cbz.page_count, "
-    "cbz.library_relative_path, "
-    "(SELECT mv.field_value FROM metadata_values mv "
-    " WHERE mv.candidate_id = c.id AND mv.field_name = 'Artist' "
-    " ORDER BY mv.is_manual DESC, mv.confidence DESC LIMIT 1), "
-    "(SELECT mv.field_value FROM metadata_values mv "
-    " WHERE mv.candidate_id = c.id AND mv.field_name = 'Category' "
-    " ORDER BY mv.is_manual DESC, mv.confidence DESC LIMIT 1), "
-    "(SELECT mv.field_value FROM metadata_values mv "
-    " WHERE mv.candidate_id = c.id AND mv.field_name = 'Language' "
-    " ORDER BY mv.is_manual DESC, mv.confidence DESC LIMIT 1), "
-    "c.thumb_url, dj.updated_at, "
-    "pin.relative_path AS pinned_path, pin.is_manual AS pinned_is_manual, "
-    # The AI answer, joined so the badge is one column rather than a query per
-    # row. Joined on the candidate (its primary key) so it cannot multiply rows;
-    # a candidate with no suggestion simply gets NULL.
-    "sug.relative_path AS ai_relative_path, "
-    # The Chinese tag list and the upstream one, read here so the 已下载 card
-    # can show every Chinese tag without a query per row -- the same shape
-    # the candidate list selects for its own cards.
-    "(SELECT mv.field_value FROM metadata_values mv "
-    " WHERE mv.candidate_id = c.id AND mv.field_name = 'Tags' "
-    " ORDER BY mv.is_manual DESC, mv.confidence DESC LIMIT 1), "
-    "(SELECT mv.field_value FROM metadata_values mv "
-    " WHERE mv.candidate_id = c.id AND mv.field_name = 'TagsRaw' "
-    " ORDER BY mv.is_manual DESC, mv.confidence DESC LIMIT 1), "
-    # The filter verdict travels with the work so a flagged row can say why
-    # without a second read (R60); the serializer decides whether it is shown.
-    "c.filter_result, c.filter_reason, v.work_id, v.revision "
-    "FROM download_jobs dj "
-    "JOIN candidates c ON c.id = dj.candidate_id "
-    "JOIN work_versions v ON v.candidate_id = c.id "
-    "LEFT JOIN artifacts arch "
-    "  ON arch.job_id = dj.id AND arch.artifact_type = 'ARCHIVE' "
-    "LEFT JOIN download_jobs pack "
-    "  ON pack.idempotency_key = 'convert:' || c.id "
-    "LEFT JOIN artifacts cbz "
-    "  ON cbz.job_id = pack.id AND cbz.artifact_type = 'CBZ' "
-    "LEFT JOIN work_archive_paths pin ON pin.candidate_id = c.id "
-    "LEFT JOIN ai_path_suggestions sug ON sug.candidate_id = c.id"
-)
-
-
-def _downloaded_work(row: Sequence[object]) -> DownloadedWork:
-    """Map a `_DOWNLOADED_SELECT` row onto the list DTO."""
-
-    def text(index: int) -> str | None:
-        value = row[index]
-        return str(value) if value is not None else None
-
-    def number(index: int) -> int | None:
-        value = row[index]
-        return int(value) if value is not None else None
-
-    return DownloadedWork(
-        candidate_id=int(row[0]),
-        job_id=int(row[1]),
-        provider=str(row[2]),
-        state=str(row[3]),
-        title=text(4),
-        archive_path=text(5),
-        archive_size=number(6),
-        pack_job_id=number(7),
-        pack_state=text(8),
-        pack_error_code=text(9),
-        pack_error_message=text(10),
-        cbz_path=text(11),
-        cbz_size=number(12),
-        page_count=number(13),
-        library_relative_path=text(14),
-        artist=text(15),
-        category=text(16),
-        language=text(17),
-        thumb_url=text(18),
-        updated_at=str(row[19]) if row[19] is not None else "",
-        pinned_path=text(20),
-        pinned_is_manual=bool(row[21]) if row[21] is not None else False,
-        ai_relative_path=text(22),
-        tags=text(23),
-        raw_tags=text(24),
-        filter_result=text(25),
-        filter_reason=text(26),
-        work_id=text(27),
-        revision=number(28),
-    )
 
 
 #: The column list every `ai_providers` read shares. One constant because a
@@ -574,7 +413,7 @@ def _candidate_list_item(row: Sequence[object]) -> CandidateListItem:
     )
 
 
-class Database(AiCatalogueStore):
+class Database(AiCatalogueStore, CredentialStore, SettingsStore, WorkStore):
     def __init__(self, path: Path) -> None:
         self.path = path
         self.initialized = False
@@ -1170,408 +1009,6 @@ class Database(AiCatalogueStore):
         except sqlite3.Error:
             return False
 
-    @staticmethod
-    def _administrator(connection) -> AdminAuth | None:
-        row = connection.execute(
-            "SELECT id, username, password_hash, password_changed, revision, "
-            "auth_epoch FROM admin_users"
-        ).fetchone()
-        return AdminAuth(row[0], row[1], row[2], bool(row[3]), row[4], row[5]) if row else None
-
-    async def get_administrator(self) -> AdminAuth | None:
-        return await asyncio.to_thread(self._get_administrator_sync)
-
-    def _get_administrator_sync(self):
-        with self.connection() as connection:
-            return self._administrator(connection)
-
-    async def update_administrator(
-        self, admin: AdminAuth, *, username: str | None = None,
-        password_hash: str | None = None,
-        actor_session_id: str | None = None, actor_credential_id: int | None = None,
-        renew_session_id: str | None = None,
-    ) -> AdminAuth:
-        return await asyncio.to_thread(
-            self._update_administrator_sync, admin, username, password_hash,
-            actor_session_id, actor_credential_id, renew_session_id,
-        )
-
-    def _update_administrator_sync(
-        self, admin, username, password_hash, actor_session_id, actor_credential_id, renew_session_id,
-    ):
-        with self.connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            current = self._administrator(connection)
-            if current is None or current.id != admin.id or current.revision != admin.revision:
-                raise AuthError("REVISION_CONFLICT", "管理员配置已更新，请核对后重新提交")
-            now = int(time.time())
-            if actor_session_id is not None:
-                active = connection.execute(
-                    "SELECT 1 FROM browser_sessions WHERE session_id = ? AND admin_id = ? "
-                    "AND auth_epoch = ? AND revoked_at IS NULL AND expires_at > ?",
-                    (actor_session_id, current.id, current.auth_epoch, now),
-                ).fetchone()
-                if active is None:
-                    raise AuthError("AUTH_TOKEN_REVOKED", "会话已结束，请重新登录")
-            if actor_credential_id is not None:
-                active = connection.execute(
-                    "SELECT 1 FROM api_credentials WHERE id = ? AND revoked_at IS NULL "
-                    "AND (expires_at IS NULL OR expires_at > ?) "
-                    "AND (kind = 'api_key' OR (kind = 'access' AND auth_epoch = ?))",
-                    (actor_credential_id, now, current.auth_epoch),
-                ).fetchone()
-                if active is None:
-                    raise AuthError("AUTH_TOKEN_REVOKED", "凭据已被撤销，请重新登录")
-            name = username if username is not None else current.username
-            if name == current.username and password_hash is None:
-                return current
-            connection.execute(
-                "UPDATE admin_users SET username = ?, password_hash = ?, "
-                "password_changed = ?, revision = revision + 1, "
-                "auth_epoch = auth_epoch + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (name, password_hash or current.password_hash,
-                 int(current.password_changed or password_hash is not None),
-                 int(password_hash is not None), current.id),
-            )
-            if password_hash is not None:
-                connection.execute(
-                    "UPDATE api_credentials SET revoked_at = CURRENT_TIMESTAMP "
-                    "WHERE kind IN ('access', 'refresh') AND revoked_at IS NULL"
-                )
-                connection.execute(
-                    "UPDATE browser_sessions SET revoked_at = CURRENT_TIMESTAMP "
-                    "WHERE revoked_at IS NULL"
-                )
-                if renew_session_id is not None:
-                    connection.execute(
-                        "INSERT INTO browser_sessions (session_id, admin_id, auth_epoch, expires_at) "
-                        "VALUES (?, ?, ?, ?)",
-                        (renew_session_id, current.id, current.auth_epoch + 1, now + 14 * 86400),
-                    )
-            return self._administrator(connection)
-
-    async def create_browser_session(self, admin: AdminAuth) -> str:
-        return await asyncio.to_thread(self._create_browser_session_sync, admin)
-
-    def _create_browser_session_sync(self, admin):
-        with self.connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            current = self._administrator(connection)
-            if current is None or current.id != admin.id or current.revision != admin.revision:
-                raise AuthError("REVISION_CONFLICT", "认证已更新，请重新登录")
-            now = int(time.time())
-            connection.execute("DELETE FROM browser_sessions WHERE expires_at <= ?", (now,))
-            session_id = secrets.token_urlsafe(32)
-            connection.execute(
-                "INSERT INTO browser_sessions (session_id, admin_id, auth_epoch, expires_at) "
-                "VALUES (?, ?, ?, ?)",
-                (session_id, admin.id, admin.auth_epoch, now + 14 * 86400),
-            )
-            return session_id
-
-    async def browser_session_admin(self, session_id: str) -> AdminAuth | None:
-        return await asyncio.to_thread(self._browser_session_admin_sync, session_id)
-
-    def _browser_session_admin_sync(self, session_id):
-        with self.connection() as connection:
-            admin = self._administrator(connection)
-            if admin is None:
-                return None
-            row = connection.execute(
-                "SELECT 1 FROM browser_sessions WHERE session_id = ? AND admin_id = ? "
-                "AND auth_epoch = ? AND expires_at > ? AND revoked_at IS NULL",
-                (session_id, admin.id, admin.auth_epoch, int(time.time())),
-            ).fetchone()
-            return admin if row else None
-
-    async def revoke_browser_session(self, session_id: str) -> None:
-        await asyncio.to_thread(self._revoke_browser_session_sync, session_id)
-
-    def _revoke_browser_session_sync(self, session_id):
-        with self.connection() as connection:
-            connection.execute(
-                "UPDATE browser_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE session_id = ?",
-                (session_id,),
-            )
-
-    async def issue_credential_pair(
-        self, admin: AdminAuth, *, refresh: tuple, access: tuple, label: str,
-        family_id: str, access_ttl: int, refresh_ttl: int,
-        previous: ApiCredential | None = None,
-    ) -> None:
-        """Commit both hashes and optional refresh consumption as one transaction.
-
-        Login checks the verified administrator revision. Rotation checks the
-        credential epoch and consumes one still-valid refresh exactly once.
-        """
-        await asyncio.to_thread(
-            self._issue_credential_pair_sync, admin, refresh, access, label,
-            family_id, access_ttl, refresh_ttl, previous,
-        )
-
-    def _issue_credential_pair_sync(
-        self, admin, refresh, access, label, family_id, access_ttl, refresh_ttl, previous,
-    ):
-        with self.connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            current = self._administrator(connection)
-            if current is None or current.id != admin.id or current.auth_epoch != admin.auth_epoch:
-                raise AuthError("AUTH_TOKEN_REVOKED", "认证已更新，请重新登录")
-            if previous is None and current.revision != admin.revision:
-                raise AuthError("REVISION_CONFLICT", "认证已更新，请重新登录")
-            if not current.password_changed:
-                raise AuthError("PASSWORD_CHANGE_REQUIRED", "请先修改初始密码")
-            now = int(time.time())
-            if previous is not None:
-                cursor = connection.execute(
-                    "UPDATE api_credentials SET revoked_at = CURRENT_TIMESTAMP "
-                    "WHERE id = ? AND kind = 'refresh' AND secret_hash = ? "
-                    "AND family_id = ? AND auth_epoch = ? AND revoked_at IS NULL "
-                    "AND expires_at > ?",
-                    (previous.id, previous.secret_hash, family_id, current.auth_epoch, now),
-                )
-                if cursor.rowcount != 1:
-                    raise AuthError("AUTH_TOKEN_REVOKED", "刷新凭据已失效，请重新登录")
-            cursor = connection.execute(
-                "INSERT INTO api_credentials (kind, label, public_id, secret_hash, "
-                "family_id, expires_at, rotated_from, auth_epoch) "
-                "VALUES ('refresh', ?, ?, ?, ?, ?, ?, ?)",
-                (label, *refresh, family_id, now + refresh_ttl,
-                 previous.id if previous else None, current.auth_epoch),
-            )
-            connection.execute(
-                "INSERT INTO api_credentials (kind, label, public_id, secret_hash, "
-                "family_id, expires_at, rotated_from, auth_epoch) "
-                "VALUES ('access', ?, ?, ?, ?, ?, ?, ?)",
-                (label, *access, family_id, now + access_ttl, cursor.lastrowid, current.auth_epoch),
-            )
-
-    async def get_admin_auth(self, username: str) -> tuple[str, bool] | None:
-        return await asyncio.to_thread(self._get_admin_auth_sync, username)
-
-    def _get_admin_auth_sync(self, username: str) -> tuple[str, bool] | None:
-        with self.connection() as connection:
-            row = connection.execute(
-                "SELECT password_hash, password_changed "
-                "FROM admin_users WHERE username = ?",
-                (username,),
-            ).fetchone()
-        if row is None:
-            return None
-        return row[0], bool(row[1])
-
-    async def set_bootstrap_admin(self, username: str, password_hash: str) -> None:
-        await asyncio.to_thread(
-            self._set_bootstrap_admin_sync, username, password_hash
-        )
-
-    def _set_bootstrap_admin_sync(self, username: str, password_hash: str) -> None:
-        with self.connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            admin = self._administrator(connection)
-            if admin is None:
-                connection.execute(
-                    "INSERT INTO admin_users (username, password_hash) VALUES (?, ?)",
-                    (username, password_hash),
-                )
-            elif not admin.password_changed:
-                connection.execute(
-                    "UPDATE admin_users SET password_hash = ?, revision = revision + 1, "
-                    "auth_epoch = auth_epoch + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (password_hash, admin.id),
-                )
-
-    async def change_admin_password(
-        self, username: str, password_hash: str
-    ) -> None:
-        admin = await self.get_administrator()
-        if admin is None or admin.username != username:
-            raise LookupError("Administrator account does not exist")
-        await self.update_administrator(admin, password_hash=password_hash)
-
-    # --- Mobile / API credentials (migration 023) -------------------------
-    #
-    # One table serves both families; see `app/credentials.py` for the wire
-    # format and the reasoning. Only hashes are stored -- these methods never
-    # see a plaintext secret on the way out.
-
-    async def create_api_credential(
-        self,
-        *,
-        kind: str,
-        label: str,
-        public_id: str,
-        secret_hash: str,
-        family_id: str = "",
-        expires_at: int | None = None,
-        rotated_from: int | None = None,
-    ) -> int:
-        """Insert one credential and return its row id."""
-        return await asyncio.to_thread(
-            self._create_api_credential_sync,
-            kind,
-            label,
-            public_id,
-            secret_hash,
-            family_id,
-            expires_at,
-            rotated_from,
-        )
-
-    def _create_api_credential_sync(
-        self,
-        kind: str,
-        label: str,
-        public_id: str,
-        secret_hash: str,
-        family_id: str,
-        expires_at: int | None,
-        rotated_from: int | None,
-    ) -> int:
-        with self.connection() as connection:
-            admin = self._administrator(connection)
-            cursor = connection.execute(
-                "INSERT INTO api_credentials "
-                "(kind, label, public_id, secret_hash, family_id, expires_at, "
-                "rotated_from, auth_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    kind,
-                    label,
-                    public_id,
-                    secret_hash,
-                    family_id,
-                    expires_at,
-                    rotated_from,
-                    admin.auth_epoch if kind != "api_key" and admin is not None else 0,
-                ),
-            )
-            return int(cursor.lastrowid)
-
-    async def get_api_credential(self, public_id: str) -> ApiCredential | None:
-        return await asyncio.to_thread(self._get_api_credential_sync, public_id)
-
-    def _get_api_credential_sync(self, public_id: str) -> ApiCredential | None:
-        with self.connection() as connection:
-            row = connection.execute(
-                "SELECT id, kind, label, public_id, secret_hash, family_id, "
-                "created_at, last_used_at, expires_at, revoked_at, rotated_from, auth_epoch "
-                "FROM api_credentials WHERE public_id = ?",
-                (public_id,),
-            ).fetchone()
-        return _api_credential_from_row(row) if row is not None else None
-
-    async def active_api_key(self) -> ApiCredential | None:
-        """The one valid API key, or None when the operator has not minted one."""
-        return await asyncio.to_thread(self._active_api_key_sync)
-
-    def _active_api_key_sync(self) -> ApiCredential | None:
-        with self.connection() as connection:
-            row = connection.execute(
-                "SELECT id, kind, label, public_id, secret_hash, family_id, "
-                "created_at, last_used_at, expires_at, revoked_at, rotated_from, auth_epoch "
-                "FROM api_credentials "
-                "WHERE kind = 'api_key' AND revoked_at IS NULL "
-                "ORDER BY id DESC LIMIT 1"
-            ).fetchone()
-        return _api_credential_from_row(row) if row is not None else None
-
-    async def touch_api_credential(self, credential_id: int) -> None:
-        """Record use. Callers throttle this; it is a write on every call."""
-        await asyncio.to_thread(self._touch_api_credential_sync, credential_id)
-
-    def _touch_api_credential_sync(self, credential_id: int) -> None:
-        with self.connection() as connection:
-            connection.execute(
-                "UPDATE api_credentials SET last_used_at = CURRENT_TIMESTAMP "
-                "WHERE id = ?",
-                (credential_id,),
-            )
-
-    async def revoke_api_credential(self, credential_id: int) -> None:
-        await asyncio.to_thread(self._revoke_api_credential_sync, credential_id)
-
-    def _revoke_api_credential_sync(self, credential_id: int) -> None:
-        with self.connection() as connection:
-            connection.execute(
-                "UPDATE api_credentials SET revoked_at = CURRENT_TIMESTAMP "
-                "WHERE id = ? AND revoked_at IS NULL",
-                (credential_id,),
-            )
-
-    async def revoke_credential_family(self, family_id: str) -> int:
-        """Revoke every access/refresh row sharing a login family."""
-        return await asyncio.to_thread(
-            self._revoke_credential_family_sync, family_id
-        )
-
-    def _revoke_credential_family_sync(self, family_id: str) -> int:
-        if not family_id:
-            return 0
-        with self.connection() as connection:
-            cursor = connection.execute(
-                "UPDATE api_credentials SET revoked_at = CURRENT_TIMESTAMP "
-                "WHERE family_id = ? AND revoked_at IS NULL",
-                (family_id,),
-            )
-            return int(cursor.rowcount)
-
-    async def revoke_password_credentials(self) -> int:
-        """Revoke every password-derived token (used on a password change).
-
-        The API key is deliberately excluded: it is an independent long-lived
-        credential, and the operator asked that changing the password not
-        invalidate it.
-        """
-        return await asyncio.to_thread(self._revoke_password_credentials_sync)
-
-    def _revoke_password_credentials_sync(self) -> int:
-        with self.connection() as connection:
-            cursor = connection.execute(
-                "UPDATE api_credentials SET revoked_at = CURRENT_TIMESTAMP "
-                "WHERE kind IN ('access', 'refresh') AND revoked_at IS NULL"
-            )
-            return int(cursor.rowcount)
-
-    async def replace_api_key(
-        self, *, label: str, public_id: str, secret_hash: str
-    ) -> None:
-        """Revoke the current key and insert its replacement, atomically.
-
-        One transaction rather than revoke-then-insert: the partial unique index
-        permits a single valid key, so a double-submitted form that interleaved
-        the two calls would make the second insert fail the constraint. Doing
-        both here means concurrent mints serialise on the write lock instead.
-        """
-        await asyncio.to_thread(
-            self._replace_api_key_sync, label, public_id, secret_hash
-        )
-
-    def _replace_api_key_sync(
-        self, label: str, public_id: str, secret_hash: str, *, connection=None
-    ) -> None:
-        with self.connection() if connection is None else nullcontext(connection) as connection:
-            connection.execute(
-                "UPDATE api_credentials SET revoked_at = CURRENT_TIMESTAMP "
-                "WHERE kind = 'api_key' AND revoked_at IS NULL"
-            )
-            connection.execute(
-                "INSERT INTO api_credentials "
-                "(kind, label, public_id, secret_hash) "
-                "VALUES ('api_key', ?, ?, ?)",
-                (label, public_id, secret_hash),
-            )
-
-    async def revoke_active_api_key(self) -> int:
-        """Revoke the current key; returns how many rows changed (0 or 1)."""
-        return await asyncio.to_thread(self._revoke_active_api_key_sync)
-
-    def _revoke_active_api_key_sync(self, *, connection=None) -> int:
-        with self.connection() if connection is None else nullcontext(connection) as connection:
-            cursor = connection.execute(
-                "UPDATE api_credentials SET revoked_at = CURRENT_TIMESTAMP "
-                "WHERE kind = 'api_key' AND revoked_at IS NULL"
-            )
-            return int(cursor.rowcount)
 
     async def save_telegram_updates(self, updates: list[dict]) -> int:
         return await run_sync(self._save_telegram_updates_sync, updates)
@@ -1925,99 +1362,6 @@ class Database(AiCatalogueStore):
                 counts[key] = int(count)
         return counts
 
-    async def list_downloaded_works(
-        self,
-        *,
-        search: str | None = None,
-        pack_filter: str = "all",
-        sort: str = "newest",
-        direction: str | None = None,
-        offset: int = 0,
-        limit: int = 50,
-    ) -> tuple[list[DownloadedWork], int]:
-        """One page of downloaded works plus the unpaged total.
-
-        A work here is a candidate with a COMPLETED download that produced an
-        ARCHIVE artifact -- that is what「已下载」means, and it is also exactly
-        what packaging can act on. The packaging task is joined in rather than
-        fetched per row, so a page of fifty is two queries instead of fifty-one.
-
-        `pack_filter` groups by packaging outcome because that is the axis this
-        page exists for: an operator comes here to find what still needs packing
-        or what failed, not to browse. An unknown value raises for the same
-        reason an unknown facet does -- a silently ignored filter shows more rows
-        than were asked for and looks like the filter working.
-        """
-        if pack_filter not in DOWNLOADED_PACK_FILTERS:
-            raise ValueError(f"unknown pack filter: {pack_filter}")
-        return await asyncio.to_thread(
-            self._list_downloaded_works_sync,
-            (search or "").strip(),
-            pack_filter,
-            sort,
-            direction,
-            offset,
-            limit,
-        )
-
-    def _list_downloaded_works_sync(
-        self,
-        search: str,
-        pack_filter: str,
-        sort: str,
-        direction: str | None,
-        offset: int,
-        limit: int,
-    ) -> tuple[list[DownloadedWork], int]:
-        where = [
-            "dj.state = ?",
-            "dj.provider <> ?",
-            "arch.path IS NOT NULL",
-        ]
-        params: list[object] = [
-            DOWNLOAD_STATE_COMPLETED,
-            PROVIDER_CONVERSION,
-        ]
-        if search.strip():
-            # Same `$…$` grammar as the candidate list, with `source:` bound to
-            # the job's provider. A free word still matches a provider by its
-            # code or Chinese label, so the old 「EH 归档」 search keeps working.
-            compiled = downloaded_search_sql(
-                parse_query(search, page=PAGE_DOWNLOADED)
-            )
-            if compiled.clause != "1=1":
-                where.append(compiled.clause)
-                params.extend(compiled.params)
-        # Each filter is expressed against the CBZ artifact or the packing job's
-        # state, never against the candidate's status: packaging leaves the
-        # status alone, so the status cannot answer「打好包了吗」.
-        if pack_filter == "packed":
-            where.append("cbz.path IS NOT NULL")
-        elif pack_filter == "unpacked":
-            where.append("cbz.path IS NULL AND pack.state IS NULL")
-        elif pack_filter == "failed":
-            where.append("pack.state = ?")
-            params.append(CONVERSION_STATE_FAILED)
-        elif pack_filter == "attention":
-            placeholders = ", ".join("?" for _ in _DOWNLOADED_ATTENTION_STATES)
-            where.append(f"pack.state IN ({placeholders})")
-            params.extend(_DOWNLOADED_ATTENTION_STATES)
-
-        clause = " AND ".join(where)
-        order = order_by(DOWNLOADED_SORT_ORDERS, sort, direction)
-        with self.connection() as connection:
-            total = int(
-                connection.execute(
-                    f"SELECT COUNT(*) FROM ({_DOWNLOADED_SELECT} WHERE {clause})",
-                    tuple(params),
-                ).fetchone()[0]
-            )
-            rows = connection.execute(
-                f"{_DOWNLOADED_SELECT} WHERE {clause} "
-                f"ORDER BY {order} LIMIT ? OFFSET ?",
-                (*params, limit, offset),
-            ).fetchall()
-        return [_downloaded_work(row) for row in rows], total
 
     async def archive_path_pin(self, candidate_id: int) -> dict | None:
         """The explicit archive path set for one work, if there is one."""
@@ -2182,22 +1526,6 @@ class Database(AiCatalogueStore):
             ).fetchall()
         return [(int(row[0]), str(row[1])) for row in rows]
 
-    async def candidate_artifacts(self, candidate_id: int) -> list[tuple[str, str]]:
-        """``(artifact_type, path)`` for every file this candidate produced."""
-        return await asyncio.to_thread(
-            self._candidate_artifacts_sync, int(candidate_id)
-        )
-
-    def _candidate_artifacts_sync(self, candidate_id: int) -> list[tuple[str, str]]:
-        with self.connection() as connection:
-            rows = connection.execute(
-                "SELECT artifacts.artifact_type, artifacts.path "
-                "FROM artifacts JOIN download_jobs "
-                "  ON download_jobs.id = artifacts.job_id "
-                "WHERE download_jobs.candidate_id = ? ORDER BY artifacts.id",
-                (int(candidate_id),),
-            ).fetchall()
-        return [(str(row[0]), str(row[1])) for row in rows]
 
     async def purge_candidate(
         self,
@@ -2323,68 +1651,6 @@ class Database(AiCatalogueStore):
             "removed_jobs": len(job_ids),
         }
 
-    async def downloaded_work_counts(self) -> dict[str, int]:
-        """One count per pack filter, for the tab strip.
-
-        Every filter is counted in one pass over the same join the list uses, so
-        a badge cannot claim a number the list will not produce.
-        """
-        return await asyncio.to_thread(self._downloaded_work_counts_sync)
-
-    def _downloaded_work_counts_sync(self) -> dict[str, int]:
-        attention = ", ".join("?" for _ in _DOWNLOADED_ATTENTION_STATES)
-        with self.connection() as connection:
-            row = connection.execute(
-                "SELECT COUNT(*), "
-                "SUM(CASE WHEN cbz_path IS NOT NULL THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN cbz_path IS NULL AND pack_state IS NULL "
-                "         THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN pack_state = ? THEN 1 ELSE 0 END), "
-                f"SUM(CASE WHEN pack_state IN ({attention}) THEN 1 ELSE 0 END) "
-                f"FROM ({_DOWNLOADED_SELECT} WHERE dj.state = ? "
-                "       AND dj.provider <> ? AND arch.path IS NOT NULL)",
-                (
-                    CONVERSION_STATE_FAILED,
-                    *_DOWNLOADED_ATTENTION_STATES,
-                    DOWNLOAD_STATE_COMPLETED,
-                    PROVIDER_CONVERSION,
-                ),
-            ).fetchone()
-        return {
-            "all": int(row[0] or 0),
-            "packed": int(row[1] or 0),
-            "unpacked": int(row[2] or 0),
-            "failed": int(row[3] or 0),
-            "attention": int(row[4] or 0),
-        }
-
-    async def downloaded_work(self, candidate_id: int) -> DownloadedWork | None:
-        """One work that has produced an archive, or None.
-
-        Used by the action paths, which need the current paths and the packing
-        state before they delete, rename or requeue anything.
-
-        Deliberately *not* filtered on `state = COMPLETED`, unlike the list: a
-        work being re-downloaded has an archive from its previous run and a job
-        row that is PENDING again, and it must still be found. Filtering here
-        would make it invisible, and the caller's「已有任务在进行」guard would be
-        unreachable -- the operator would be told the work has no archive, which
-        is both wrong and unactionable. The state travels on the DTO so the
-        caller decides what to do about it.
-        """
-        return await asyncio.to_thread(
-            self._downloaded_work_sync, int(candidate_id)
-        )
-
-    def _downloaded_work_sync(self, candidate_id: int, connection=None) -> DownloadedWork | None:
-        with nullcontext(connection) if connection is not None else self.connection() as connection:
-            row = connection.execute(
-                f"{_DOWNLOADED_SELECT} WHERE dj.provider <> ? "
-                "  AND arch.path IS NOT NULL "
-                "  AND c.id = ? ORDER BY dj.id DESC LIMIT 1",
-                (PROVIDER_CONVERSION, candidate_id),
-            ).fetchone()
-        return _downloaded_work(row) if row is not None else None
 
     async def list_rearchive_candidates(self) -> list[ReArchiveCandidate]:
         """Every work the re-archive sweep may act on: one row per candidate.
@@ -3870,168 +3136,6 @@ class Database(AiCatalogueStore):
             )
             if cursor.rowcount != 1:
                 raise LookupError(f"Archive tool profile {name!r} does not exist")
-
-
-    async def list_archive_passwords(
-        self, *, enabled_only: bool = False
-    ) -> tuple[ArchivePasswordEntry, ...]:
-        return await asyncio.to_thread(
-            self._list_archive_passwords_sync, enabled_only
-        )
-
-
-    def _list_archive_passwords_sync(
-        self, enabled_only: bool
-    ) -> tuple[ArchivePasswordEntry, ...]:
-        where_sql = "WHERE enabled = 1 " if enabled_only else ""
-        with self.connection() as connection:
-            rows = connection.execute(
-                "SELECT id, name, priority, enabled, last_success_at, created_at, password_uuid, revision "
-                "FROM archive_passwords "
-                + where_sql
-                + "ORDER BY last_success_at IS NULL, last_success_at DESC, "
-                "priority, id"
-            ).fetchall()
-        return tuple(
-            ArchivePasswordEntry(
-                password_id=int(row[0]),
-                name=str(row[1]),
-                priority=int(row[2]),
-                enabled=bool(row[3]),
-                last_success_at=str(row[4]) if row[4] is not None else None,
-                created_at=str(row[5]),
-                password_uuid=str(row[6]),
-                revision=int(row[7]),
-            )
-            for row in rows
-        )
-
-
-    async def list_archive_password_secrets(self) -> tuple[tuple[int, str, str, int], ...]:
-        """Read ciphertext and its configuration identity in the same snapshot."""
-        return await asyncio.to_thread(self._list_archive_password_secrets_sync)
-
-
-    def _list_archive_password_secrets_sync(self) -> tuple[tuple[int, str, str, int], ...]:
-        with self.connection() as connection:
-            rows = connection.execute(
-                "SELECT id, secret_json, password_uuid, revision FROM archive_passwords "
-                "WHERE enabled = 1 "
-                "ORDER BY last_success_at IS NULL, last_success_at DESC, "
-                "priority, id"
-            ).fetchall()
-        return tuple((int(row[0]), str(row[1]), str(row[2]), int(row[3])) for row in rows)
-
-
-    async def save_archive_password(
-        self, *, name: str, secret_json: str, priority: int, enabled: bool
-    ) -> int:
-        return await asyncio.to_thread(
-            self._save_archive_password_sync, name, secret_json, priority, enabled
-        )
-
-
-    def _save_archive_password_sync(
-        self, name: str, secret_json: str, priority: int, enabled: bool, *, connection=None
-    ) -> int:
-        with self.connection() if connection is None else nullcontext(connection) as connection:
-            connection.execute(
-                "INSERT INTO archive_passwords "
-                "(name, secret_json, priority, enabled) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(name) DO UPDATE SET secret_json = excluded.secret_json, "
-                "priority = excluded.priority, enabled = excluded.enabled, "
-                "updated_at = CURRENT_TIMESTAMP",
-                (name, secret_json, int(priority), int(enabled)),
-            )
-            row = connection.execute(
-                "SELECT id FROM archive_passwords WHERE name = ?", (name,),
-            ).fetchone()
-            if row:
-                return int(row[0])
-        raise LookupError(f"Archive password {name!r} could not be saved")
-
-
-    async def delete_archive_password(self, password_id: int) -> None:
-        await asyncio.to_thread(self._delete_archive_password_sync, password_id)
-
-
-    def _delete_archive_password_sync(self, password_id: int, *, connection=None) -> None:
-        with self.connection() if connection is None else nullcontext(connection) as connection:
-            connection.execute(
-                "DELETE FROM archive_passwords WHERE id = ?", (password_id,)
-            )
-
-
-    async def mark_archive_password_success(self, password_id: int, *, password_uuid: str, expected_revision: int) -> None:
-        await asyncio.to_thread(
-            self._mark_archive_password_success_sync, password_id, password_uuid, expected_revision
-        )
-
-
-    def _mark_archive_password_success_sync(self, password_id: int, password_uuid: str, expected_revision: int) -> None:
-        with self.connection() as connection:
-            connection.execute(
-                "UPDATE archive_passwords SET last_success_at = CURRENT_TIMESTAMP, "
-                "updated_at = CURRENT_TIMESTAMP WHERE id = ? AND password_uuid = ? AND revision = ? AND enabled = 1",
-                (password_id, password_uuid, expected_revision),
-            )
-
-
-    async def archive_settings(self) -> dict[str, str]:
-        return await asyncio.to_thread(self._archive_settings_sync)
-
-
-    def _archive_settings_sync(self) -> dict[str, str]:
-        with self.connection() as connection:
-            rows = connection.execute(
-                "SELECT key, value FROM archive_settings"
-            ).fetchall()
-        return {str(row[0]): str(row[1]) for row in rows}
-
-
-    async def save_archive_settings(self, values: dict[str, str]) -> None:
-        await asyncio.to_thread(self._save_archive_settings_sync, values)
-
-
-    def _save_archive_settings_sync(self, values: dict[str, str]) -> None:
-        with self.connection() as connection:
-            for key, value in values.items():
-                connection.execute(
-                    "INSERT INTO archive_settings (key, value) VALUES (?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
-                    "updated_at = CURRENT_TIMESTAMP",
-                    (str(key), str(value)),
-                )
-
-
-    async def system_settings(self) -> dict[str, str]:
-        return await asyncio.to_thread(self._system_settings_sync)
-
-
-    def _system_settings_sync(self) -> dict[str, str]:
-        with self.connection() as connection:
-            rows = connection.execute(
-                "SELECT key, value FROM system_settings"
-            ).fetchall()
-        return {str(row[0]): str(row[1]) for row in rows}
-
-
-    async def save_system_settings(self, values: dict[str, str]) -> None:
-        await asyncio.to_thread(self._save_system_settings_sync, values)
-
-
-    def _save_system_settings_sync(self, values: dict[str, str]) -> None:
-        with self.connection() as connection:
-            for key, value in values.items():
-                connection.execute(
-                    "INSERT INTO system_settings (key, value) VALUES (?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
-                    "updated_at = CURRENT_TIMESTAMP",
-                    (str(key), str(value)),
-                )
-
-
-    # -------------------------------------------------------------- AI providers
 
 
     @staticmethod

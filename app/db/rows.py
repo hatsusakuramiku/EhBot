@@ -10,6 +10,9 @@ from __future__ import annotations
 import json
 from typing import Sequence
 
+from app.candidates.models import CandidateListItem
+from app.credentials import ApiCredential
+from app.downloads.models import DownloadedWork, ReArchiveCandidate
 from app.ai.models import (
     AiPathSuggestion,
     AiProvider,
@@ -165,3 +168,70 @@ def _ai_path_suggestion(row: Sequence[object]) -> AiPathSuggestion:
         created_at=str(row[9]),
         updated_at=str(row[10]),
     )
+
+def _api_credential_from_row(row) -> ApiCredential:
+    """One `api_credentials` row, in the column order every reader selects.
+
+    Written once because four readers (lookup, active key, family revoke and the
+    tests) must agree on it; a second hand-written index map is how a column
+    gets swapped without anything failing loudly.
+    """
+    return ApiCredential(
+        id=int(row[0]),
+        kind=str(row[1]),
+        label=str(row[2]),
+        public_id=str(row[3]),
+        secret_hash=str(row[4]),
+        family_id=str(row[5] or ""),
+        created_at=row[6],
+        last_used_at=row[7],
+        expires_at=int(row[8]) if row[8] is not None else None,
+        revoked_at=row[9],
+        rotated_from=int(row[10]) if row[10] is not None else None,
+        auth_epoch=int(row[11]),
+    )
+
+
+def _downloaded_work(row: Sequence[object]) -> DownloadedWork:
+    """Map a `_DOWNLOADED_SELECT` row onto the list DTO."""
+
+    def text(index: int) -> str | None:
+        value = row[index]
+        return str(value) if value is not None else None
+
+    def number(index: int) -> int | None:
+        value = row[index]
+        return int(value) if value is not None else None
+
+    return DownloadedWork(
+        candidate_id=int(row[0]),
+        job_id=int(row[1]),
+        provider=str(row[2]),
+        state=str(row[3]),
+        title=text(4),
+        archive_path=text(5),
+        archive_size=number(6),
+        pack_job_id=number(7),
+        pack_state=text(8),
+        pack_error_code=text(9),
+        pack_error_message=text(10),
+        cbz_path=text(11),
+        cbz_size=number(12),
+        page_count=number(13),
+        library_relative_path=text(14),
+        artist=text(15),
+        category=text(16),
+        language=text(17),
+        thumb_url=text(18),
+        updated_at=str(row[19]) if row[19] is not None else "",
+        pinned_path=text(20),
+        pinned_is_manual=bool(row[21]) if row[21] is not None else False,
+        ai_relative_path=text(22),
+        tags=text(23),
+        raw_tags=text(24),
+        filter_result=text(25),
+        filter_reason=text(26),
+        work_id=text(27),
+        revision=number(28),
+    )
+
