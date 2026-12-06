@@ -47,6 +47,28 @@ const { chromium } = require(process.argv[2] ? path.resolve(process.argv[2]) : "
     "focus lands on 取消, not on the destructive button"
   );
 
+  // R125: the panel must be centred in the viewport. The UA sheet sizes a
+  // dialog `fit-content`, so `inset: 0` alone leaves it shrink-wrapped in the
+  // top-left corner -- the operator saw exactly that.
+  const geometry = await page.evaluate(() => {
+    const dialog = document.querySelector("dialog.ui-dialog");
+    const panel = dialog.querySelector(".ui-dialog-panel");
+    const d = dialog.getBoundingClientRect();
+    const p = panel.getBoundingClientRect();
+    return {
+      dialogSize: { w: d.width, h: d.height },
+      offset: {
+        dx: p.x + p.width / 2 - innerWidth / 2,
+        dy: p.y + p.height / 2 - innerHeight / 2,
+      },
+      viewport: { w: innerWidth, h: innerHeight },
+    };
+  });
+  assert.equal(Math.round(geometry.dialogSize.w), geometry.viewport.w, "the dialog fills the viewport width");
+  assert.equal(Math.round(geometry.dialogSize.h), geometry.viewport.h, "the dialog fills the viewport height");
+  assert.ok(Math.abs(geometry.offset.dx) <= 1, "the panel is horizontally centred: " + JSON.stringify(geometry));
+  assert.ok(Math.abs(geometry.offset.dy) <= 1, "the panel is vertically centred: " + JSON.stringify(geometry));
+
   await page.click("#cancel");
   await page.waitForTimeout(50);
   const afterCancel = await state();

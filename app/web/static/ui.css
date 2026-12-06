@@ -1236,6 +1236,13 @@ canvas {
 .ui-dialog {
   position: fixed;
   inset: 0;
+  /* R125: the UA sheet gives `dialog` `width: fit-content; height: fit-content`
+     (and `margin: auto`, which the reset above removes). With `inset: 0` and no
+     explicit size, the box shrink-wraps to the panel and sits at the top-left,
+     which is what an operator saw as 「弹窗钉在左上角」. Sizing it to the
+     viewport is what makes the grid actually centre the panel. */
+  width: 100%;
+  height: 100%;
   z-index: var(--z-modal);
   display: grid;
   place-items: center;
@@ -1243,6 +1250,7 @@ canvas {
   margin: 0;
   max-width: none;
   max-height: none;
+  overflow: auto;
   border: 0;
   background: transparent;
 }
