@@ -235,3 +235,44 @@ def _downloaded_work(row: Sequence[object]) -> DownloadedWork:
         revision=number(28),
     )
 
+
+def _candidate_list_item(row: Sequence[object]) -> CandidateListItem:
+    """Map a `_CANDIDATE_LIST_SELECT` row onto the list DTO."""
+    return CandidateListItem(
+        candidate_id=int(row[0]),
+        status=str(row[1]),
+        filter_result=str(row[2]),
+        title=str(row[3]) if row[3] is not None else None,
+        message_count=int(row[9]),
+        updated_at=str(row[10]),
+        ex_gid=int(row[11]) if row[11] is not None else None,
+        ex_gallery_token=str(row[12]) if row[12] is not None else None,
+        artist=str(row[4]) if row[4] is not None else None,
+        tags=str(row[5]) if row[5] is not None else None,
+        raw_tags=str(row[6]) if row[6] is not None else None,
+        category=str(row[7]) if row[7] is not None else None,
+        language=str(row[8]) if row[8] is not None else None,
+        thumb_url=str(row[13]) if row[13] is not None else None,
+        filter_reason=str(row[14]) if row[14] is not None else None,
+        work_id=str(row[15]),
+        revision=int(row[16]),
+    )
+
+
+#: one place that cannot reuse the plain column constants, so it gets its own.
+def _rearchive_candidate(row: Sequence[object]) -> ReArchiveCandidate:
+    """Map a `_list_rearchive_candidates_sync` row onto its DTO."""
+
+    def text(index: int) -> str | None:
+        value = row[index]
+        return str(value) if value is not None else None
+
+    return ReArchiveCandidate(
+        candidate_id=int(row[0]),
+        title=text(1),
+        pack_state=text(2),
+        cbz_path=text(3),
+        library_relative_path=text(4),
+        pinned_path=text(5),
+        pinned_is_manual=bool(row[6]) if row[6] is not None else False,
+    )

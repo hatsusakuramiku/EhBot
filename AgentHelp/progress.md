@@ -8285,3 +8285,16 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 **没有做成的部分（明确记录）**：候选域（55 个方法 + 7 个常量 + `CandidateFacet` 类 + `_CANDIDATE_LIST_SELECT` 投影）第一次搬完后有一连串相互依赖的导入问题，为避免把工作区留在半绿状态，本次把 `app/db` 回滚到 R119 的绿基线后只重放两个已稳定的域。候选域留待下一步：它需要一个「先搬常量与投影到 `sql.py`、再搬方法、最后统一加导入」的顺序，且 `Database` 必须继续 re-export 那些名字给 `app/api`。
 
 **Verification.** 单测 1308 条 0 失败；集成 315 条（设置、已下载、审核动作、自动审批、作品详情、数据库、API）全绿。版本 `0.3.0rc14`，无迁移，不推送、不打 tag。
+## R121 — 候选域拆出，`database.py` 降到 1 232 行（0.3.0rc14 / schema049，2026-12-06）
+
+**Scope.** R120 里被回滚的候选域，这次按正确顺序一次做完。
+
+**顺序是关键.** 先把候选域需要的常量与投影搬到 `sql.py`（`CandidateFacet`、`CANDIDATE_FACETS`、`CANDIDATE_SORT_ORDERS`、`CANDIDATE_COUNT_KEYS`、`_CANDIDATE_LIST_SELECT`、`CANDIDATE_FACET_LIMIT`、`_FACET_*`、`_escape_like`、`_split_facet_values`），并在 `database.py` 里 **re-export**（`app/api` 仍从 `app.db.database` 导入这些名字）；`_candidate_list_item`、`_rearchive_candidate` 两个映射器进 `rows.py`。常量搬完先跑一遍单测确认绿，再搬 55 个方法——顺序反了就会出现「先用的常量还没定义」。
+
+**结果.** `app/db/candidate_store.py` 1 400 余行、55 个方法；`database.py` **1 232 行**（起点 4 944，累计 −75%），基类为 `(AiCatalogueStore, ArchivePathStore, CandidateStore, CredentialStore, ReviewStore, SettingsStore, WorkStore)`。
+
+**这轮踩的坑**：搬运后 mixin 内部用了 `Database._candidate_title_missing`，但 `Database` 在 store 模块里不存在——把所有 store 内的 `Database.` 前缀替换成各自的类名（静态方法用类名调用仍然成立）；以及 `_rearchive_candidate` 是模块级映射器，跟着方法一起被引用却没跟着搬，补到 `rows.py` 并加导入。
+
+**Verification.** 单测 1308 条（唯一失败是既有的 `os.replace` Windows 抖动，单跑通过，38.9 秒）；集成 386 条（候选、审核、作品详情、已下载、API、设置、活动、认证、数据库、自动审批两文件、下载）全绿。版本 `0.3.0rc14`，无迁移，不推送、不打 tag。
+
+**剩余.** 队列域（`_claim_pending_job_sync`、`queue_*`、`operation`/`attempt`/`removal`/`lease` 相关）仍在 `database.py` 里，约 300 行，与下载服务共享锁语义，需要单独一轮并配 `test_queue_*` 全套回归。
