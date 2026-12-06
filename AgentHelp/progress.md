@@ -8319,3 +8319,17 @@ archive_path_store 415  work_store 350  review_store 319  tool_profile_store 194
 **Verification.** 单测 1308 条 0 失败；集成 443 条（候选、审核、作品详情、已下载、API、设置、活动、认证、数据库、下载、连接管理、来源规则、来源页、候选摄取）全绿。版本 `0.3.0rc14`，无迁移，不推送、不打 tag。
 
 **收尾.** R116 到现在，`Database` 从 4 944 行拆成 634 行核心 + 9 个按域模块，对外接口未变（所有调用点、`app/api` 从 `app.db.database` 的导入都保持有效）。
+## 版本提升与镜像推送尝试（0.3.1-pre，2026-12-06）
+
+**版本.** `pyproject.toml` 由 `0.3.0rc14` 提升为 **`0.3.1-pre`**（Master 本轮明确授权打破「不提升版本号」的红线）；`uv.lock` 同步刷新，uv 归一化为 `0.3.1rc0`，`uv lock --check` 通过。`app_version()` 读出的展示值是 `0.3.1-pre`，`/api/v1/meta` 与页面外壳显示一致；`test_api_v1`、`test_ui_shell` 全绿。
+
+**镜像.** 按「只构建推送 latest」的要求，构建了 `hsmk/ehbot:latest`（`9418606d97ff`，322 MB；`docs/USAGE.md` 与 `compose.yaml` 里就是这个仓库名）。
+
+**推送失败，原因明确.** `docker push hsmk/ehbot:latest` 返回 `denied: requested access to the resource is denied`；`~/.docker/config.json` 的 `auths` 为空（凭据走 Docker Desktop 的 `credsStore`），本会话没有可用的 Docker Hub 登录态，也不清楚该账号是否拥有 `hsmk` 命名空间。镜像已在本地构建好，登录后一条命令即可完成：
+
+```powershell
+docker login            # 用拥有 hsmk 命名空间的账号
+docker push hsmk/ehbot:latest
+```
+
+若目标是别的命名空间（例如 GHCR 的 `ghcr.io/<owner>/ehbot`），告知仓库名后重命名再推即可（本地镜像 ID 不变）。
