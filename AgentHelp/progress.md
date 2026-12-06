@@ -8346,3 +8346,18 @@ docker push hsmk/ehbot:latest
 
 **Verification.** `test_ui_shell` 28 条通过；DOM 脚本（realtime、accounts）通过；单测 + 作品详情/已下载/候选/活动页共 **1446 条 0 失败**。版本 `0.3.0rc14` 之外另有本轮的 `0.3.1-pre` 版本提交（`349077a`）。镜像已重建为 `hsmk/ehbot:latest`，本地容器已用新镜像重启，可复测。
 **镜像推送成功（同日补记）.** 上一轮记录里「`docker push` 被拒绝」这次不再成立：登录态就绪后重推成功，`hsmk/ehbot:latest` 已上 Docker Hub，registry digest `sha256:785027efe43fb4e3613ac75da491eab1bb00bb886be32b1e83c43e88db0ecbb7`，本地镜像 ID `993cdecb3900`（含 R123 的确认框修复）。本次未提升版本号，仍为 `0.3.1-pre`；本地容器 `ehbot-test` 已在用该镜像运行（`Up`，`hsmk/ehbot:latest`）。
+
+## R127 — 详情页可直接「按实际页数继续」（0.3.0rc14 / schema049，2026-12-06）
+
+**问题.** R104 的缺页确认只在任务**停在 `WAITING_CONFIRMATION`** 时有用。策略设成 `strict`（或部署还停在 strict）时，同样的缺页直接把任务判成 `FAILED TELEGRAPH_PAGE_COUNT_MISMATCH`，详情页上只剩「重试」——重试会再去撞同一个墙，而想接受实际页数只能去改全局策略，等于把这一本的决定强加给以后所有书。
+
+**新增动作 `ignore-pages`.** 任务动作表里加一条 `POST /api/v1/jobs/{id}/ignore-pages`（网页端由 `/activity/jobs/{id}/{action}` 兜底路由转过去）：
+
+- 只对 `TELEGRAPH` 任务开放；
+- 允许的状态是 `WAITING_CONFIRMATION` **或** `FAILED`；
+- 有未解决的 `operator_page_count` 等待时先把它结掉（`resolved_by` 记操作人），没有也不影响；
+- 写入 `details.page_count_override = {"forced": true, "by": <操作人>}`（若有等待则带上它问过的两个数），把任务放回 `PENDING` 并清掉 `error_code`；候选若已是 `FAILED` 一并回到 `APPROVED`，这样同一条任务自己就会再跑一次。
+
+`job_summary.actions` 增加 `ignore_pages`：`TELEGRAPH` 任务且（有等待 或 `FAILED` 且 `error_code` 以 `TELEGRAPH_PAGE_COUNT` 开头）。详情页时间线在该情况下显示「按实际页数继续」，与「按 N 页继续」互斥显示（停着的时候用后者，已经失败的时候用前者）。
+
+**Verification.** `tests/integration/test_page_count_confirmation.py` 新增一条：parked → 点 ignore-pages → 同一任务跑完、等待被 admin 结掉、产物落地。队列/缺页/下载三套 33 条全绿；单测 + 作品详情 + 活动页 + 外壳 + 缺页共 **1413 条 0 失败**。版本与 schema 未动。

@@ -165,6 +165,53 @@ def test_confirming_the_question_lets_the_same_job_finish(tmp_path: Path) -> Non
     assert artifact == 1
 
 
+def test_ignoring_the_question_also_lets_the_job_finish(tmp_path: Path) -> None:
+    """R127: the detail page needs a way out when the job is not parked.
+
+    Same accepted answer as `confirm-pages`, minus the numbers: 「按实际页数继续」
+    is what an operator reaches for after the strict policy has already failed
+    the job on the mismatch.
+    """
+    settings, database, candidate_id = seed(tmp_path, pages=3)
+    app = create_app(
+        settings,
+        telegram_transport=bot_transport(),
+        telegraph_transport=build_transport(2),
+        telegraph_resolver=public_resolver,
+    )
+    with TestClient(app, follow_redirects=False) as client:
+        client.portal.call(app.state.download_service.stop)
+        authenticate(client, settings)
+        parked = approve_and_park(client, database, candidate_id)
+
+        ignored = client.post(
+            f"/api/v1/jobs/{parked['job_id']}/ignore-pages",
+            json={
+                "task_id": parked["task_id"],
+                "expected_revision": parked["revision"],
+                "idempotency_key": "ignore-pages-1",
+            },
+            headers={CSRF_HEADER: csrf_token(client)},
+        )
+        assert ignored.status_code == 200, ignored.text
+        assert ignored.json()["action"] == "ignore-pages"
+
+        downloads = app.state.download_service
+        assert client.portal.call(downloads._process_one) is True
+
+    with database.connection() as connection:
+        state = connection.execute(
+            "SELECT state, details_json FROM download_jobs WHERE id = ?",
+            (parked["job_id"],),
+        ).fetchone()
+        wait = connection.execute(
+            "SELECT resolved_at, resolved_by FROM queue_waits WHERE task_id = ?",
+            (parked["task_id"],),
+        ).fetchone()
+    assert state[0] == "COMPLETED"
+    assert wait[0] is not None and wait[1] == "admin"
+
+
 def test_confirming_different_numbers_is_refused(tmp_path: Path) -> None:
     settings, database, candidate_id = seed(tmp_path, pages=3)
     app = create_app(

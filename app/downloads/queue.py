@@ -15,6 +15,7 @@ from uuid import uuid4
 from app.db.database import Database
 from app.downloads.models import (
     DOWNLOAD_STATE_PENDING,
+    DOWNLOAD_STATE_FAILED,
     DOWNLOAD_STATE_WAITING_CONFIRMATION,
     MAX_JOB_PRIORITY,
     MIN_JOB_PRIORITY,
@@ -628,6 +629,57 @@ class QueueControl:
                 "error_message = NULL, lease_owner = NULL, lease_expires_at = NULL, "
                 "retry_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                 (DOWNLOAD_STATE_PENDING, json.dumps(details, separators=(",", ":")), job_id),
+            )
+        elif action == "ignore-pages":
+            # R127: 「按实际页数继续」 for a job that already failed on the
+            # mismatch -- with the strict policy, or on a deployment whose
+            # policy is still strict, the same question ends the job instead
+            # of parking it, and the detail page had nothing to offer.
+            if provider != "TELEGRAPH":
+                raise DownloadError(
+                    "PROVIDER_UNSUPPORTED",
+                    "只有预览页下载存在缺页问题",
+                )
+            if state not in (DOWNLOAD_STATE_WAITING_CONFIRMATION, DOWNLOAD_STATE_FAILED):
+                raise DownloadError(
+                    "JOB_NOT_WAITABLE",
+                    "该任务没有缺页问题可以忽略",
+                )
+            wait = connection.execute(
+                "SELECT wait_id, detail_json FROM queue_waits "
+                "WHERE task_id = ? AND kind = 'operator_page_count' "
+                "AND resolved_at IS NULL",
+                (current["task_id"],),
+            ).fetchone()
+            operator = str(params.get("operator") or "")
+            asked: dict = {}
+            if wait is not None:
+                connection.execute(
+                    "UPDATE queue_waits SET resolved_at = CURRENT_TIMESTAMP, resolved_by = ? "
+                    "WHERE wait_id = ?",
+                    (operator, wait[0]),
+                )
+                asked = json.loads(wait[1] or "{}")
+            details = json.loads(details_json or "{}")
+            details["page_count_override"] = {
+                **asked,
+                "forced": True,
+                "by": operator,
+            }
+            connection.execute(
+                "UPDATE download_jobs SET state = ?, details_json = ?, error_code = NULL, "
+                "error_message = NULL, lease_owner = NULL, lease_expires_at = NULL, "
+                "retry_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (
+                    DOWNLOAD_STATE_PENDING,
+                    json.dumps(details, separators=(",", ":")),
+                    job_id,
+                ),
+            )
+            connection.execute(
+                "UPDATE candidates SET status = 'APPROVED', filter_reason = '', "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'FAILED'",
+                (candidate_id,),
             )
         elif action in {"cancel", "switch-source"}:
             if action == 'switch-source' and provider == 'CONVERSION':

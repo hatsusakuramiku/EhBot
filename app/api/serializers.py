@@ -395,6 +395,20 @@ def job_summary(job: Any) -> dict[str, Any]:
             "cancel": job.is_cancellable,
             # R104: the job stopped on a question only a person can answer.
             "confirm_pages": bool(job.page_count_wait),
+            # R127: Telegraph jobs can accept the real page count, whether
+            # the job is parked at the question or already failed on it.
+            "ignore_pages": bool(
+                getattr(job, "provider", "") == "TELEGRAPH"
+                and (
+                    job.page_count_wait
+                    or (
+                        getattr(job, "state", "") == "FAILED"
+                        and str(getattr(job, "error_code", "") or "").startswith(
+                            "TELEGRAPH_PAGE_COUNT"
+                        )
+                    )
+                )
+            ),
             # R108: a stop that never confirmed can be released by hand.
             "release": job.state == "STOPPING",
         },

@@ -11,7 +11,13 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from app.api.actions import BATCH_JOB_ACTIONS, JOB_ACTIONS, apply_job_batch, apply_job_command
+from app.api.actions import (
+    BATCH_JOB_ACTIONS,
+    JOB_ACTION_IGNORE_PAGES,
+    JOB_ACTIONS,
+    apply_job_batch,
+    apply_job_command,
+)
 from app.api.activity import queue_snapshot
 from app.api.contracts import ApiError
 from app.api.events import EVENT_DOWNLOAD
@@ -348,7 +354,11 @@ async def activity_job_action(
     The action table is `app.api.actions.JOB_ACTIONS`, shared with the JSON
     API, so the form fallback can never offer a verb the API does not have.
     """
-    method_name = JOB_ACTIONS.get(action)
+    # R127: `ignore-pages` is not a batch verb, so it is not in JOB_ACTIONS --
+    # but the detail page posts it through this same fallback.
+    method_name = JOB_ACTIONS.get(action) or (
+        action if action == JOB_ACTION_IGNORE_PAGES else None
+    )
     if method_name is None:
         local = deps.local_return_to(return_to)
         if local:

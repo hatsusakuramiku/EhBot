@@ -74,6 +74,10 @@ JOB_ACTION_CONFIRM_PAGES = "confirm-pages"
 #: the execution is really gone.
 JOB_ACTION_RELEASE = "release"
 
+#: R127: accept the page count the provider actually produced, for a job that
+#: failed on the mismatch instead of parking at it.
+JOB_ACTION_IGNORE_PAGES = "ignore-pages"
+
 BATCH_JOB_ACTIONS: frozenset[str] = frozenset(JOB_ACTIONS) | {
     JOB_ACTION_SWITCH_SOURCE,
     JOB_ACTION_PRIORITY,
@@ -517,6 +521,8 @@ async def apply_job_command(request: Request, job_id: int, action: str, payload:
         )
         _publish(request, EVENT_DOWNLOAD, job_id=result["job_id"])
         return result
+    elif action == JOB_ACTION_IGNORE_PAGES:
+        params["operator"] = await deps.operator_name(request)
     elif action not in JOB_ACTIONS:
         raise ApiError("ACTION_UNKNOWN", "未知的任务动作", details={"allowed": sorted(JOB_ACTIONS)})
     try:
