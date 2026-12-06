@@ -8269,3 +8269,19 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 **踩到的三次坑（都写进注释）**：方法块搬运必须带上自己的 `@dataclass`/`@staticmethod`（否则 `_safe_json` 少一个参数、`SortSpec` 变成无参类）；`sql.py` 内部的常量必须先定义后使用（`_DOWNLOADED_SELECT` 曾在 `title_subquery` 之前）；`SORT_DIRECTIONS` 一度在两个文件里都不存在——搬运按字节切块时把它连带删了，靠「先跑单测再提交」抓回来。拆分脚本 `split_domains.py` / `move_sql.py` 都在仓库外，可从 git 历史里的结果反推。
 
 **Verification.** 单测 1308 条（除既有 `os.replace` Windows 抖动外 0 失败，31.9 秒）；集成批次 276 条（已下载、设置读写、作品详情、认证、数据库、API、候选、外壳）全绿。版本 `0.3.0rc14`，无迁移，不推送、不打 tag。**仍未拆分**：作品/候选/审核/队列四个域（合计约 1 400 行，与其它域共享标题、筛选与队列辅助），下一步需要先把这些辅助抽到 `sql.py`/`rows.py` 再搬——本次已经把可复用的那部分抽出来了。
+## R120 — `database.py` 再拆两域（0.3.0rc14 / schema049，2026-12-06）
+
+**Scope.** 承接 R119：`database.py` 从 3 197 行继续下降，本次拆出归档路径与审核两个域。
+
+| 模块 | 内容 | 方法数 |
+|---|---|---|
+| `app/db/archive_path_store.py` | 归档路径钉（pin）、按路径反查候选、路径规则表读写 | 21 |
+| `app/db/review_store.py` | 审核动作流水、自动审批规则表读写 | 15 |
+
+`database.py` 现为 **2 619 行**（起点 4 944，累计 −47%），类声明 `class Database(AiCatalogueStore, ArchivePathStore, CandidateStore?, CredentialStore, ReviewStore, SettingsStore, WorkStore)`——实际基类列表以文件为准；`app/db/rows.py` 收下 `_archive_path_rule_from_row`、`_auto_approval_rule_from_row`。
+
+**方法.** 这次换成 **AST 搬运**（`move_group.py`）：用 `ast` 取每个方法/常量的 `lineno..end_lineno`，装饰器一并带上，从后往前按行删，避免前几次字符串切块造成的三类事故（装饰器丢失、相邻常量块被连坐、导入先于定义）。搬运脚本与分组 JSON 都在仓库外，可从 git 结果反推。
+
+**没有做成的部分（明确记录）**：候选域（55 个方法 + 7 个常量 + `CandidateFacet` 类 + `_CANDIDATE_LIST_SELECT` 投影）第一次搬完后有一连串相互依赖的导入问题，为避免把工作区留在半绿状态，本次把 `app/db` 回滚到 R119 的绿基线后只重放两个已稳定的域。候选域留待下一步：它需要一个「先搬常量与投影到 `sql.py`、再搬方法、最后统一加导入」的顺序，且 `Database` 必须继续 re-export 那些名字给 `app/api`。
+
+**Verification.** 单测 1308 条 0 失败；集成 315 条（设置、已下载、审核动作、自动审批、作品详情、数据库、API）全绿。版本 `0.3.0rc14`，无迁移，不推送、不打 tag。
