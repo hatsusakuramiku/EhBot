@@ -8368,3 +8368,12 @@ docker push hsmk/ehbot:latest
 **修法.** 节点直接借用 `payload["actions"]`（一次算好，页面与 API 不会各算一套），并补上 `payload["page_count"]`。模板无需改动。
 
 **Verification.** 新增 `tests/integration/test_work_detail_ignore_pages.py` 两条端到端：失败态显示「按实际页数继续」、停着态显示「按 2 页继续」——这两条在修之前都是红的（第一条红了两次：先没有 `ignore_pages`，补上后又因为没有 `page_count` 而 500）。单测 + 作品详情 + 活动 + 外壳 + 缺页 + 下载共 **1436 条 0 失败**。版本与 schema 未动。
+## R129 — 发布 0.3.1：清理、文档、推送（schema049，2026-12-06）
+
+**版本.** `0.3.0rc14` → **`0.3.1`**（`0.3.1-pre` 定版），`uv.lock` 同步为 `0.3.1`，`uv lock --check` 通过；`app_version()` 与 `/api/v1/meta` 一致。
+
+**清理.** 仓库内清掉纯本地产物：`pytest-of-*/`（3.4 GB）、`tmp*/`、`.uv_cache/`、`.pytest_cache/`、`build/`、各处 `__pycache__/`，以及只为当时排障存在的 `tests/web/dialog-probe.cjs`。文件数 16 929 → 6 108。做了孤儿模块扫描（AST+导入图），`app/server.py`（容器入口）、`app/archive/_supervisor.py`（按路径启动的子进程）、`app/settings/{parse,runtime,archive}.py`（`from app.settings import ...`）都被判为「未被静态导入但确在使用」，**没有删除任何生产代码**。
+
+**文档.** `docs/USAGE.md` 补两节：缺页的两个按钮（`confirm-pages` / `ignore-pages` 各自的适用范围与「一次例外不改全局策略」）、AI 供应商 404 的新报错内容与 `base_url` 要到 `/v1`、模型参数字段直传的说明。`README.md` 无版本号字段，未改。
+
+**发布.** 提交并推送到 `origin/main`；镜像重建并推送 `hsmk/ehbot:latest`（仅 latest）。

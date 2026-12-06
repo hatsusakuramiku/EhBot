@@ -708,3 +708,23 @@ P10 已交付的已下载命令：`POST /api/v1/downloaded/batch` 的重下/重�
 P10 已交付的规则命令：从 `GET /api/v1/settings/auto-approval` 的 `rules` 或 `GET /api/v1/settings/paths` 的 `path_rules` 读取逐条 `rule_uuid`、`revision`。新增规则提交 `expected_revision=0` 与新 `idempotency_key`；编辑、启停、删除提交原 `rule_uuid`、`expected_revision` 与操作键。URL/编辑字段中的数字编号仍用于定位；身份不符或原规则删除返回410，防止旧页面修改复用编号的新规则。缺前置条件428，旧版本409。
 
 规则写入与固定回执同事务；成功只返回 `domain/rule_id/rule_uuid/revision/action/status`，列表另GET。同键跨HTTP、WS、旧表单重发返回原结果，不重新创建、再次修改或再次删除；改内容用新键。同一条规则的保存、启停、删除互相校验版本，包括接受无变化的操作；不同规则不共享版本。冲突与试跑保留原名称、条件、路径、版本和键，后台广播不替换草稿；核对当前规则后点击“已核对，采用当前版本执行”才提交新版本与新键。
+
+## 预览页缺页：两个按钮（R127 / R128）
+
+预览页的页数与元数据 `Pages` 不一致时，任务不会直接报废，而是停在「等待确认」：
+
+- **按 N 页继续**（任务停在 `WAITING_CONFIRMATION`）：只对这次询问的两个数字有效；页面刷新后数字变了会拒绝，防止把旧答案套在新问题上。
+- **按实际页数继续**（任务已经是 `FAILED / TELEGRAPH_PAGE_COUNT_MISMATCH`，通常是策略设成 `strict`）：同样接受实际页数，把这一条任务放回队列自己重跑，不改变全局的 `page_count_policy`——一次例外不会影响以后所有的书。
+
+两个按钮都出现在**作品详情页的时间线**上（在「预览页图源」那一条里），活动页也有同样的入口。要么用 `POST /api/v1/jobs/{id}/ignore-pages` 直接调 API。
+
+## AI 供应商的 404（R126）
+
+「验证失败」现在会带上实际请求的地址与模型名，例如
+`AI_MODEL_MISSING: URL https://api.minimax.cn/v1/chat/completions, model=MiniMax-M2.1-highspeed`。
+这条信息足以区分两种原因：
+
+- **模型名不存在**：换成供应商文档里的 id（例如 MiniMax 用 `MiniMax-M4`）。
+- **`base_url` 少了版本段**：填到 `/v1` 为止，本服务只会追加 `/chat/completions`。
+
+模型的「请求参数」框是直传字段：写 `{"reasoning_effort": "max"}`、`{"max_tokens": 4096}` 都会原样发给供应商；不填的字段不会出现在请求里（不会发 `null`）。
