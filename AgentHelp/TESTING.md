@@ -263,3 +263,26 @@ commit. Verify its SHA before P10. Windows process contracts ran; the new Linux
 guardian is statically checked only and needs live validation in P12. No real
 supplier/database upgrade, push, release or deployment. Exclude the pre-existing
 models.py BOM difference. See R96_COMPLETION_AUDIT and the plan's current table.
+
+## DOM tests (jsdom) — R117
+
+`tests/web/*.cjs` drive the real `ui.js`, `realtime.js` and vendored HTMX in a
+jsdom window. They are **not** part of `pytest`; they need node and a jsdom
+install, and the path to it is the first argument:
+
+```powershell
+# one-time, outside the repo
+mkdir E:\Github\dom-tools; cd E:\Github\dom-tools
+'{ "name": "ehbot-dom-tools", "private": true }' | Set-Content package.json
+npm install jsdom
+
+# then, from the repo root
+node tests/web/realtime.cjs E:\Github\dom-tools\node_modules\jsdom
+node tests/web/accounts.cjs E:\Github\dom-tools\node_modules\jsdom
+node tests/web/metadata.cjs E:\Github\dom-tools\node_modules\jsdom
+```
+
+Each script prints a single `... passed` line and exits non-zero on the first
+failed assertion. Run them after touching `ui.js`, `realtime.js`,
+`metadata.js` or the templates they query — the Python suite cannot see a
+JavaScript regression.

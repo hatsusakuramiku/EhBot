@@ -276,3 +276,5 @@ R7 已随范围收窄删除；编号不重用，故从 R6 直接到 R8。
 | R114 | 0.3.0rc14 / 2026-12-06 | 阶段耗时百分位：`queue_statistics` 增加 `steps`（p50/p90/p99，24 小时窗口），`/queue/metrics` 暴露 | 3 条新用例 + 37 条相关用例 | `progress.md` R114, `QUEUE_V3_PROPOSAL.md` |
 | R115 | 0.3.0rc14 / 2026-12-06 | 内联样式清零：新增 `utilities` 层，120+7 处 `style=` 改为类，守卫测试只留骨架屏动态宽度一项 | UI 七文件 287 条通过 | `progress.md` R115, `WEB_UI_V2_PROPOSAL.md` |
 | R116 | 0.3.0rc14 / 2026-12-06 | 文档拆分（AGENTS 132KB → 5 份主题文件）与 `database.py` 首次拆分（AI 目录 mixin + 共享行映射，4944→4057 行） | 单测 1308 条 0 失败 28.4s + 367 条集成用例 | `progress.md` R116 |
+| R117 | 0.3.0rc14 / 2026-12-06 | 标签菜单改 Popover + 锚点定位（无坐标夹取，保留降级）、页面交换加视图过渡；jsdom DOM 断言 | 三个 DOM 脚本全绿（含新增断言） | `progress.md` R117 |
+| R119 | 0.3.0rc14 / 2026-12-06 | `database.py` 再拆三域（设置/已下载/凭据）+ `sql.py` 共享片段，4944→3197 行 | 单测 1308 + 集成 276 条 | `progress.md` R119 |

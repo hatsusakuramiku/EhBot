@@ -8239,3 +8239,33 @@ Written down because a green suite is not the same as a finished roadmap. Each e
 **R116 修补 — 模板缓存与迁移测试（同日）.** 全量容器跑只剩一条失败：`test_work_command_migration::test_upgrade_from_038_...` 断言库里 `max(schema_migrations)=38`，实际是 49。原因是会话级 schema 模板：那个用例把 `database_module.__file__` 指向一个只含 ≤38 迁移的目录来搭「038 旧库」，而模板复制不看迁移目录，直接给了当前 schema。修复：`initialize()` 的快速路径只在迁移目录是真实目录时生效，否则走原实现。这是同一个提速夹具的第三个副作用（前两个：`initialized` 提前返回、以及拆库时 `@staticmethod` 丢失），都已写进注释，避免下一个人「顺手优化」掉。
 
 **R116 全量验收（同日）.** Windows 全量 `pytest tests`：**3198 条，0 失败 / 0 错误，1263 秒**（JUnit `full-win2.xml`，exit 0）。此前同一次全量里的三条失败均已归因并修好：两条是 SQLite 溢出文件落到宿主禁写的临时目录（`temp_store = MEMORY`），一条是 `os.replace` 在满负载下偶发的 WinError 5（单跑三次通过，未改产品代码）。Linux 容器里同一套件的全量跑也完成且终端汇总里没有失败用例，但内联解析器有引号错误没能取到计数，计数以 Windows 这份 JUnit 为准。
+
+## R117 — 标签菜单改用 Popover，页面交换加视图过渡（0.3.0rc14 / schema049，2026-12-06）
+
+**Scope.** R110/R115 里被推迟的两项，这次把验证环境补上后一次做完。此前 defer 的理由是「没有 jsdom 可验证」，Master 指出权限足够、装就行——于是 `npm install jsdom` 装到仓库外的 `E:\Github\dom-tools`，三个既有 DOM 脚本（realtime/accounts/metadata）先跑出绿基线，再动代码。
+
+**Popover 菜单（`realtime.js` + `ui.css`）.** 标签右键菜单原来是「拼两个按钮 + 手算 `left/top` + `Math.max` 夹到视口内」。现在优先走平台能力：`<div popover="manual">` + 选中标签上设 `anchor-name: --ehbot-tag`、菜单 `position-anchor` + `top: anchor(bottom)`，菜单落在 top layer、相对标签定位、`position-try-fallbacks` 在贴边时自动翻转；关闭时释放 `anchor-name` 并 `hidePopover()`。浏览器没有 `showPopover` 或 `CSS.supports("position-anchor")` 为假时，保留原来的坐标夹取——两条路径都在 DOM 测试里。
+
+**视图过渡（`realtime.js` + `ui.css`）.** 内容列 `.ui-main` 声明 `view-transition-name: content`（只在 `prefers-reduced-motion: no-preference` 下），页面交换统一走新的 `withViewTransition(apply)`：有 `startViewTransition` 且未要求减少动效就包一层，否则直接执行。没有自定义 `::view-transition-*` 动画——默认交叉淡入已经够用，少一套要维护的时间参数。
+
+**DOM 测试（真实 htmx + 应用脚本，jsdom）.** `tests/web/realtime.cjs` 增加两组断言：菜单在「支持 popover」时带 `popover` 属性、调用 `showPopover`、**不写内联坐标**、关闭后 `anchor-name` 被释放；页面交换在存在 `startViewTransition` 时调用它、删除后仍然正常换页（降级路径）。运行方式：`node tests/web/realtime.cjs E:\Github\dom-tools\node_modules\jsdom`，同目录另两个脚本同理；这三个脚本不进 pytest，需要 node + jsdom。
+
+**Verification.** 三个 DOM 脚本全绿（含新增断言）；`node --check` 通过；单元 1308 条（除已知 `os.replace` Windows 抖动）与相关集成批次未受影响。版本 `0.3.0rc14`，无迁移，不推送、不打 tag。
+## R119 — `database.py` 继续拆分：设置、已下载、凭据三个域（0.3.0rc14 / schema049，2026-12-06）
+
+**Scope.** R116 只拆了 AI 目录（4 944 → 4 057 行）。这次把另外三个自包含的域搬出去，并抽出两边都要用的 SQL 片段：
+
+| 模块 | 内容 | 方法数 |
+|---|---|---|
+| `app/db/settings_store.py` | `system_settings` / `archive_settings` 的读写 | 8 |
+| `app/db/work_store.py` | 已下载作品的读模型、分页与筛选常量 | 8 |
+| `app/db/credential_store.py` | 管理员、浏览器会话、API 凭据、归档密码 | 46 |
+| `app/db/sql.py` | `title_subquery`、`_TITLE_*`、`_DOWNLOADED_SELECT`、`SortSpec`、`order_by`、`SORT_DIRECTIONS`、`TITLE_SOURCE_SETTING_KEY`、`METADATA_SOURCE_RANK_SQL` | — |
+
+`database.py` 现为 **3 197 行**（起点 4 944，累计 −35%），类声明是 `class Database(AiCatalogueStore, CredentialStore, SettingsStore, WorkStore)`；`app/db/rows.py` 增加 `_api_credential_from_row`、`_downloaded_work` 两个映射器。
+
+**为什么把 SQL 片段单独放 `sql.py`.** `_DOWNLOADED_SELECT` 用 `title_subquery()` 拼标题、`SortSpec`/`order_by` 被作品筛选和候选列表共用；这些一旦留在 `database.py`，任何 mixin 引用它都会变成循环导入。挪到 `sql.py` 后 `database.py` 反过来 import，`from app.db.database import METADATA_SOURCE_RANK_SQL` 这类既有导入仍然有效（模块级名字被重新导出）。
+
+**踩到的三次坑（都写进注释）**：方法块搬运必须带上自己的 `@dataclass`/`@staticmethod`（否则 `_safe_json` 少一个参数、`SortSpec` 变成无参类）；`sql.py` 内部的常量必须先定义后使用（`_DOWNLOADED_SELECT` 曾在 `title_subquery` 之前）；`SORT_DIRECTIONS` 一度在两个文件里都不存在——搬运按字节切块时把它连带删了，靠「先跑单测再提交」抓回来。拆分脚本 `split_domains.py` / `move_sql.py` 都在仓库外，可从 git 历史里的结果反推。
+
+**Verification.** 单测 1308 条（除既有 `os.replace` Windows 抖动外 0 失败，31.9 秒）；集成批次 276 条（已下载、设置读写、作品详情、认证、数据库、API、候选、外壳）全绿。版本 `0.3.0rc14`，无迁移，不推送、不打 tag。**仍未拆分**：作品/候选/审核/队列四个域（合计约 1 400 行，与其它域共享标题、筛选与队列辅助），下一步需要先把这些辅助抽到 `sql.py`/`rows.py` 再搬——本次已经把可复用的那部分抽出来了。

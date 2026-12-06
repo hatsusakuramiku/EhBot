@@ -659,13 +659,44 @@ async function scenario(prefix) {
   assert.equal(keyboardTag.getAttribute("aria-expanded"), "false");
   keyboardTag.dispatchEvent(new win.KeyboardEvent("keydown", {key: "F10", shiftKey: true, bubbles: true}));
   win.dispatchEvent(new win.Event("scroll"));
-  assert.equal(win.document.querySelector('[role="menu"]'), null, "scroll closes menu");
+  // R117: with a popover-capable browser the menu is a real popover anchored to
+  // the tag -- no inline coordinates, and closing goes through hidePopover so
+  // the top layer stays consistent.
+  const originalSupports = win.CSS && win.CSS.supports;
+  win.CSS = win.CSS || {};
+  win.CSS.supports = () => true;
+  const shown = [];
+  win.HTMLElement.prototype.showPopover = function () { shown.push(this); };
+  win.HTMLElement.prototype.hidePopover = function () {};
+  keyboardTag.dispatchEvent(new win.KeyboardEvent("keydown", {key: "ContextMenu", bubbles: true, cancelable: true}));
+  const anchoredMenu = win.document.querySelector('[role="menu"]');
+  assert.equal(anchoredMenu.getAttribute("popover"), "manual", "menu is a popover");
+  assert.equal(shown.length, 1, "showPopover was called");
+  assert.equal(anchoredMenu.style.left, "", "no coordinate clamping when anchored");
+  assert.equal(keyboardTag.style.getPropertyValue("anchor-name"), "--ehbot-tag");
+  win.document.activeElement.dispatchEvent(new win.KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+  assert.equal(win.document.querySelector('[role="menu"]'), null);
+  assert.equal(keyboardTag.style.getPropertyValue("anchor-name"), "", "anchor name is released");
+  if (originalSupports) { win.CSS.supports = originalSupports; }  assert.equal(win.document.querySelector('[role="menu"]'), null, "scroll closes menu");
   keyboardTag.dispatchEvent(new win.KeyboardEvent("keydown", {key: "ContextMenu", bubbles: true}));
   state = "complete"; sequence++;
   sockets[0].message({type: "state", epoch: "epoch-1", sequence, scope: "conversion", data: {candidate_id: 1}});
   await waitFor(() => win.document.querySelector("[data-state]").textContent === "complete");
   assert.equal(win.document.querySelector('[role="menu"]'), null, "fragment replacement closes menu");
-  holdRead = true;
+  // R118: a page swap goes through the transition API when the browser has it,
+  // and the content still arrives when it does not.
+  const transitions = [];
+  win.document.startViewTransition = callback => {
+    transitions.push(1);
+    const result = callback();
+    return {ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), finished: Promise.resolve()};
+  };
+  win.EhBotRealtime.load("/candidates?search=transition&page_size=125");
+  await waitFor(() => win.document.getElementById("search") && win.document.getElementById("search").value === "transition");
+  assert.equal(transitions.length >= 1, true, "a page swap starts a view transition");
+  delete win.document.startViewTransition;
+  win.EhBotRealtime.load("/candidates?search=no_transition&page_size=125");
+  await waitFor(() => win.document.getElementById("search") && win.document.getElementById("search").value === "no_transition");  holdRead = true;
   win.EhBotRealtime.load("/candidates?search=obsolete&page_size=125");
   await waitFor(() => delayed.length === 1);
   win.EhBotRealtime.load("/candidates?search=latest&page_size=125");

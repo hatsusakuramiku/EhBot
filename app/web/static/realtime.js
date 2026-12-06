@@ -349,7 +349,17 @@
       });
       window.scrollTo(x, y);
     }
-    window.htmx.swap(main, fragment.innerHTML, { swapStyle: "innerHTML", settleDelay: 20 }, { afterSettleCallback: restore });
+    // R118: a cross-fade between two pages is what the transition API is for;
+    // `withViewTransition` falls back to a plain swap when the browser has no
+    // view transitions or the reader asked for reduced motion.
+    withViewTransition(function () {
+      window.htmx.swap(main, fragment.innerHTML, { swapStyle: "innerHTML", settleDelay: 20 }, { afterSettleCallback: restore });
+    });
+  }
+  function withViewTransition(apply) {
+    var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof document.startViewTransition !== "function" || reduced) { apply(); return; }
+    document.startViewTransition(apply);
   }
   function load(url) {
     document.querySelectorAll('[data-one-time-secret]').forEach(function (node) { node.remove(); });
@@ -443,7 +453,13 @@
   }, true);
 
   function closeMenu() {
-    if (menu) menu.remove();
+    if (menu) {
+      if (menuTag) menuTag.style.removeProperty("anchor-name");
+      if (typeof menu.hidePopover === "function" && menu.matches(":popover-open")) {
+        menu.hidePopover();
+      }
+      menu.remove();
+    }
     if (menuTag) menuTag.setAttribute("aria-expanded", "false");
     menu = null;
   }
@@ -474,8 +490,25 @@
       menu.appendChild(button);
     });
     document.body.appendChild(menu);
-    menu.style.left = Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth)) + "px";
-    menu.style.top = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight)) + "px";
+    // R117: prefer the platform. A popover lives in the top layer and, with
+    // anchor positioning, is placed against the tag itself -- the clamp below
+    // was the workaround for not having either. The fallback stays because a
+    // browser without `showPopover` (or without `position-anchor`) still has to
+    // show the menu at the pointer.
+    var anchored = typeof menu.showPopover === "function"
+      && typeof CSS !== "undefined" && typeof CSS.supports === "function"
+      && CSS.supports("position-anchor: --ehbot-tag");
+    if (anchored) {
+      menu.setAttribute("popover", "manual");
+      tag.style.setProperty("anchor-name", "--ehbot-tag");
+      menu.addEventListener("toggle", function (event) {
+        if (event.newState === "closed") closeMenu();
+      });
+      menu.showPopover();
+    } else {
+      menu.style.left = Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth)) + "px";
+      menu.style.top = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight)) + "px";
+    }
     menu.firstElementChild.focus();
   }
   document.addEventListener("contextmenu", function (event) {

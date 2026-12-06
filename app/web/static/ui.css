@@ -485,6 +485,13 @@ canvas {
 .ui-nav-icon { flex: 0 0 auto; width: 18px; text-align: center; font-size: 15px; }
 
 .ui-main { min-width: 0; display: flex; flex-direction: column; min-height: 100dvh; container-type: inline-size; container-name: main; }
+/* R118: the content column gets its own view-transition name, so a page swap
+   cross-fades the content instead of flashing the whole document. Declared only
+   when the reader has not asked for reduced motion; the animation itself is the
+   browser's default, so there is no second set of timings to maintain. */
+@media (prefers-reduced-motion: no-preference) {
+  .ui-main { view-transition-name: content; }
+}
 
 /* Nav links reused outside the dark chrome (the mobile drawer) need the page
    ink, not the chrome ink, or they are grey-on-white. */
@@ -946,7 +953,17 @@ canvas {
 .ui-tag[href]:hover, .ui-tag[href]:focus-visible { color: var(--t-ink); border-color: var(--t-ink-muted); }
 .ui-tag-menu { position: fixed; z-index: 100; display: grid; padding: var(--s-1);
   background: var(--t-surface); border: 1px solid var(--t-line); border-radius: var(--r-sm); }
-.ui-realtime-status { font-size: var(--font-small); color: var(--t-ink-muted); }
+/* R117: the menu is a popover when the browser has one. Anchor positioning then
+   places it against the tag itself -- no coordinates, no viewport clamping --
+   and the top layer keeps it above every panel without a z-index race. */
+.ui-tag-menu[popover] {
+  position-anchor: --ehbot-tag;
+  inset: auto;
+  margin: 4px 0 0;
+  top: anchor(bottom);
+  left: anchor(left);
+  position-try-fallbacks: flip-block, flip-inline;
+}.ui-realtime-status { font-size: var(--font-small); color: var(--t-ink-muted); }
 .ui-page-size-input { width: 9rem; min-width: 7rem; }
 
 /* The search box's own reading (R61): one chip per parsed `$field:value$`. */
